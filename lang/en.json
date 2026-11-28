@@ -124,9 +124,16 @@
   "OMNIPRESENCE.notifications.upgradeDuplicates": "Omnipresence: {count} sync ids are shared by more than one document — open the Omnipresence dashboard to keep one of each.",
   "OMNIPRESENCE.notifications.inheritedCleared": "Omnipresence: these documents carried another document's sync id and were taken out of sync: {names}. Enroll one again to share it as its own document.",
   "OMNIPRESENCE.macroConfirm.title": "Omnipresence — Install Script Macros?",
-  "OMNIPRESENCE.macroConfirm.intro": "These script macros for your hotbar are new here or were changed in another world. A script macro runs with your GM permissions: install them only if you recognise the code. Skipped macros are offered again at your next login.",
+  "OMNIPRESENCE.macroConfirm.intro": "These script macros for your hotbar are new here or were changed in another world. A script macro runs with your GM permissions: install one only if you recognise the code. Skip for now asks again at your next login; Never install in this world stops asking here until the macro's code changes.",
   "OMNIPRESENCE.macroConfirm.origin": "Owner: {owner} · from world: {world}",
   "OMNIPRESENCE.macroConfirm.unknownWorld": "unknown (synced before worlds were recorded)",
   "OMNIPRESENCE.macroConfirm.install": "Install",
-  "OMNIPRESENCE.macroConfirm.skip": "Skip"
+  "OMNIPRESENCE.macroConfirm.later": "Skip for now",
+  "OMNIPRESENCE.macroConfirm.never": "Never install in this world",
+  "OMNIPRESENCE.macroConfirm.ok": "OK",
+  "OMNIPRESENCE.settings.resetMacroDecisions.name": "Reset Macro Decisions",
+  "OMNIPRESENCE.settings.resetMacroDecisions.label": "Reset Macro Decisions",
+  "OMNIPRESENCE.settings.resetMacroDecisions.hint": "Forget which synced script macros you installed or chose never to install in this world. Every script macro is offered again at your next login; installed macros stay installed.",
+  "OMNIPRESENCE.settings.resetMacroDecisions.confirm": "Forget all script macro decisions? Your approvals and this world's \"never install\" choices are cleared, and every synced script macro is offered again at your next login. Macros already installed stay installed.",
+  "OMNIPRESENCE.settings.resetMacroDecisions.done": "Omnipresence: script macro decisions reset. You'll be asked again at your next login."
 }

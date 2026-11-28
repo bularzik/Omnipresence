@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  macroPushDecision, decideScriptMacroInstall, macroCopiesToDelete, sha256Hex
+  macroPushDecision, decideScriptMacroInstall, macroCopiesToDelete, sha256Hex,
+  macroSkipKey, applyMacroChoices
 } from '../scripts/security-logic.js';
 
 // --- Macro rules ------------------------------------------------------------
@@ -30,6 +31,50 @@ test('decideScriptMacroInstall: unchanged command or previously approved hash �
 test('decideScriptMacroInstall: a local chat macro with the same command still confirms (no silent chat→script)', () => {
   assert.equal(decideScriptMacroInstall({ isGM: true, type: 'script', localType: 'chat', localCommand: 'x', packCommand: 'x', packHash: 'h', approvedHashes: [] }), 'confirm');
   assert.equal(decideScriptMacroInstall({ isGM: true, type: 'script', localType: 'chat', localCommand: 'x', packCommand: 'x', packHash: 'h', approvedHashes: ['h'] }), 'install');
+});
+
+test('decideScriptMacroInstall: never-install for this exact command → skip; a changed command is asked again', () => {
+  const base = { isGM: true, type: 'script', localCommand: null, packCommand: 'x', packHash: 'h', approvedHashes: [] };
+  assert.equal(decideScriptMacroInstall({ ...base, skipKey: macroSkipKey('m1', 'h'), skippedKeys: [macroSkipKey('m1', 'h')] }), 'skip');
+  assert.equal(decideScriptMacroInstall({ ...base, skipKey: macroSkipKey('m1', 'h'), skippedKeys: [macroSkipKey('m1', 'old')] }), 'confirm');
+  // Another macro with identical code is not skipped with it.
+  assert.equal(decideScriptMacroInstall({ ...base, skipKey: macroSkipKey('m2', 'h'), skippedKeys: [macroSkipKey('m1', 'h')] }), 'confirm');
+  // Approval wins over a stale skip; no skip list behaves as before.
+  assert.equal(decideScriptMacroInstall({ ...base, approvedHashes: ['h'], skipKey: macroSkipKey('m1', 'h'), skippedKeys: [macroSkipKey('m1', 'h')] }), 'install');
+  assert.equal(decideScriptMacroInstall(base), 'confirm');
+});
+
+test('applyMacroChoices: install approves the hash, never records the skip key, later records nothing', () => {
+  const out = applyMacroChoices({
+    approvedHashes: ['a'],
+    skippedKeys: [],
+    choices: [
+      { ompId: 'm1', hash: 'h1', choice: 'install' },
+      { ompId: 'm2', hash: 'h2', choice: 'never' },
+      { ompId: 'm3', hash: 'h3', choice: 'later' }
+    ]
+  });
+  assert.deepEqual(out.approvedHashes, ['a', 'h1']);
+  assert.deepEqual(out.skippedKeys, [macroSkipKey('m2', 'h2')]);
+});
+
+test("applyMacroChoices: a macro's new decision replaces its older skips; unknown choices count as later", () => {
+  const out = applyMacroChoices({
+    approvedHashes: [],
+    skippedKeys: [macroSkipKey('m1', 'old'), macroSkipKey('m2', 'keep')],
+    choices: [
+      { ompId: 'm1', hash: 'new', choice: 'never' },
+      { ompId: 'm2', hash: 'x', choice: 'bogus' }
+    ]
+  });
+  assert.deepEqual(out.skippedKeys, [macroSkipKey('m2', 'keep'), macroSkipKey('m1', 'new')]);
+  assert.deepEqual(out.approvedHashes, []);
+  // Installing drops the macro's skips too, and nothing is duplicated.
+  const again = applyMacroChoices({
+    approvedHashes: ['h'], skippedKeys: [macroSkipKey('m1', 'h')],
+    choices: [{ ompId: 'm1', hash: 'h', choice: 'install' }]
+  });
+  assert.deepEqual(again, { approvedHashes: ['h'], skippedKeys: [] });
 });
 
 test("macroCopiesToDelete: only this user's copies from this world, not pushed, not held by a dangling slot", () => {

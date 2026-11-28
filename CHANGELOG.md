@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-11-27
+
+### Added
+- **Never install a script macro in this world.** The "Install Script Macros?"
+  dialog now has a choice per macro: **Install**, **Skip for now** (asked again
+  at your next login, as before), or **Never install in this world**. A macro
+  you never install is not offered again in that world, and its hotbar slot
+  stays empty there. It is offered again if its code changes. Nothing changes in
+  the world it came from.
+- **Reset Macro Decisions** (GM-only, in Omnipresence's module settings): forgets
+  your script-macro approvals and this world's "never install" choices, so every
+  synced script macro is offered again at your next login. Installed macros
+  stay installed.
+
+### Changed
+- The "Install Script Macros?" dialog has a fixed width (520px). Long code wraps
+  inside its own box instead of stretching the window. A single **OK** applies
+  every choice, and closing the dialog skips them all for now.
+
 ## [0.10.0] - 2026-11-05
 
 ### Added
@@ -498,7 +517,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/publish` slash command and a GitHub Actions release workflow (manifest,
   download, and url fields for Foundry installation).
 
-[Unreleased]: https://github.com/bularzik/Omnipresence/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/bularzik/Omnipresence/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/bularzik/Omnipresence/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/bularzik/Omnipresence/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/bularzik/Omnipresence/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/bularzik/Omnipresence/compare/v0.7.1...v0.8.0
