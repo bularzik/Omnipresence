@@ -278,16 +278,52 @@ export function macroPushDecision({ exists, ownedByUser }) {
  * Whether a pulled macro installs silently or needs the GM's confirmation
  * (#5). Only script macros pulled by a GM are gated, and only when the
  * command is new here (no local copy) or differs from the local copy, and
- * the GM has not already approved that exact command (by hash).
- * @returns {'install'|'confirm'}
+ * the GM has not already approved that exact command (by hash). A command a
+ * GM chose "never install in this world" for (skipKey in skippedKeys) is not
+ * offered again until its code changes.
+ * @returns {'install'|'confirm'|'skip'}
  */
-export function decideScriptMacroInstall({ isGM, type, localType, localCommand, packCommand, packHash, approvedHashes }) {
+export function decideScriptMacroInstall({ isGM, type, localType, localCommand, packCommand, packHash, approvedHashes, skipKey, skippedKeys }) {
   if (!isGM || type !== 'script') return 'install';
   // Only an already-script local macro with the same command is unchanged; a
   // chat macro becoming a script is new code and goes through the hash check.
   if (localType === 'script' && localCommand !== null && localCommand !== undefined && localCommand === packCommand) return 'install';
   if (Array.isArray(approvedHashes) && approvedHashes.includes(packHash)) return 'install';
+  if (skipKey && Array.isArray(skippedKeys) && skippedKeys.includes(skipKey)) return 'skip';
   return 'confirm';
+}
+
+/**
+ * Key of a "never install in this world" decision: the macro's sync id plus
+ * the hash of the command the GM saw. Any change to the code makes a new key,
+ * so the macro is offered again; another macro with identical code is not
+ * skipped along with it.
+ */
+export function macroSkipKey(ompId, hash) {
+  return `${ompId}:${hash}`;
+}
+
+/**
+ * Fold the GM's per-macro answers from the install dialog into the stored
+ * lists. install → approve the hash; never → remember the skip key; anything
+ * else (later, closed, unknown) → record nothing. A macro's new decision
+ * replaces its older skips, so the list never grows per code revision.
+ * @param {{approvedHashes: string[], skippedKeys: string[], choices: Array<{ompId: string, hash: string, choice: string}>}} input
+ * @returns {{approvedHashes: string[], skippedKeys: string[]}}
+ */
+export function applyMacroChoices({ approvedHashes, skippedKeys, choices }) {
+  const approved = [...(approvedHashes ?? [])];
+  let skipped = [...(skippedKeys ?? [])];
+  for (const { ompId, hash, choice } of choices ?? []) {
+    if (choice !== 'install' && choice !== 'never') continue;
+    skipped = skipped.filter(k => !k.startsWith(`${ompId}:`));
+    if (choice === 'install') {
+      if (!approved.includes(hash)) approved.push(hash);
+    } else {
+      skipped.push(macroSkipKey(ompId, hash));
+    }
+  }
+  return { approvedHashes: approved, skippedKeys: skipped };
 }
 
 /**

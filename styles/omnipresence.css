@@ -125,3 +125,25 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+.omnipresence-macro-confirm .omnipresence-macro-confirm-item header {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.omnipresence-macro-confirm .omnipresence-macro-confirm-item header h4 {
+  flex: 1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.omnipresence-macro-confirm .omnipresence-macro-confirm-item header select {
+  flex: none;
+  width: auto;
+}
+/* v14 styles the inner <code> as its own no-wrap, height-capped box. */
+.omnipresence-macro-confirm .omnipresence-macro-confirm-item pre code {
+  display: block;
+  white-space: inherit;
+  word-break: inherit;
+  overflow: visible;
+  max-height: none;
+}

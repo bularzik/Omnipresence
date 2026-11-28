@@ -126,6 +126,10 @@ test('a GM confirms a script macro changed in another world before it installs',
     return { command: m.command, slot };
   }, omniId);
   const dialog = gmPage.locator('.omnipresence-macro-confirm', { hasText: `${PREFIX} Confirm` });
+  const answer = async choice => {
+    await dialog.locator('select[name^="choice-"]').selectOption(choice);
+    await dialog.locator('button[data-action="ok"]').click();
+  };
 
   // 1. New here: asked first, nothing installed until the GM says so.
   await pull();
@@ -134,18 +138,18 @@ test('a GM confirms a script macro changed in another world before it installs',
   await expect(dialog).toContainText('omni v1');
   expect(await local()).toBeNull();
   await closeForeignDialogs();
-  await dialog.locator('button[data-action="install"]').click();
+  await answer('install');
   await expect.poll(local, { timeout: 10_000 }).toEqual({ command: 'console.log("omni v1")', slot: String(CONFIRM_SLOT) });
   // The closing dialog lingers in the DOM during its animation.
   await expect(dialog).toHaveCount(0);
 
-  // 2. Changed elsewhere: asked again; Skip keeps the local command.
+  // 2. Changed elsewhere: asked again; Skip for now keeps the local command.
   await setPackCommand('console.log("omni v2")');
   await pull();
   await expect(dialog).toBeVisible({ timeout: 10_000 });
   await expect(dialog).toContainText('omni v2');
   await closeForeignDialogs();
-  await dialog.locator('button[data-action="skip"]').click();
+  await answer('later');
   await expect(dialog).toBeHidden();
   expect((await local()).command).toBe('console.log("omni v1")');
 
@@ -158,6 +162,99 @@ test('a GM confirms a script macro changed in another world before it installs',
   await pull();
   await expect.poll(local, { timeout: 10_000 }).toEqual({ command: 'console.log("omni v1")', slot: String(CONFIRM_SLOT) });
   await expect(dialog).toHaveCount(0);
+});
+
+test('never install in this world: not offered again until the code changes; reset offers it again', async () => {
+  test.setTimeout(120_000);
+  const NEVER_SLOT = CONFIRM_SLOT + 1;
+  const prevSlot = await gmPage.evaluate(slot => game.user.hotbar[slot] ?? null, NEVER_SLOT);
+  const prevApproved = await gmPage.evaluate(() => game.settings.get('omnipresence', 'approvedMacroHashes'));
+  const prevSkipped = await gmPage.evaluate(() => game.settings.get('omnipresence', 'skippedMacroKeys'));
+  const omniId = await gmPage.evaluate(async ({ PREFIX, SLOT }) => {
+    const omniId = foundry.utils.randomID(16);
+    await Macro.create({
+      name: `${PREFIX} Never`, type: 'script', command: 'console.log("never v1")',
+      flags: { omnipresence: { id: omniId, ownerName: game.user.name, hotbarSlots: [SLOT], originWorld: 'omni-backroom' } }
+    }, { pack: 'omnipresence.omnipresence-macros' });
+    return omniId;
+  }, { PREFIX, SLOT: NEVER_SLOT });
+
+  const pull = () => gmPage.evaluate(async () => {
+    const { MacroSync } = await import('/modules/omnipresence/scripts/macro-sync.js');
+    await MacroSync.pullOwn();
+  });
+  const setPackCommand = command => gmPage.evaluate(async ({ omniId, command }) => {
+    const docs = await game.packs.get('omnipresence.omnipresence-macros').getDocuments();
+    await docs.find(d => d.getFlag('omnipresence', 'id') === omniId).update({ command });
+  }, { omniId, command });
+  const localCount = () => gmPage.evaluate(id => game.macros.filter(m => m.getFlag('omnipresence', 'id') === id).length, omniId);
+  const slot = () => gmPage.evaluate(s => game.user.hotbar[s] ?? null, NEVER_SLOT);
+  const dialog = gmPage.locator('.omnipresence-macro-confirm', { hasText: `${PREFIX} Never` });
+  // The dialog is opened without awaiting; give it time to appear before
+  // concluding it did not.
+  const expectNoDialog = async () => {
+    await gmPage.waitForTimeout(2_000);
+    await expect(dialog).toHaveCount(0);
+  };
+
+  try {
+    // Fixed width: long code wraps instead of stretching the window.
+    await setPackCommand(`console.log("never v1 ${'x'.repeat(400)}")`);
+    await pull();
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    const width = await dialog.evaluate(el => el.getBoundingClientRect().width);
+    expect(width).toBeLessThanOrEqual(560);
+    await closeForeignDialogs();
+    await dialog.locator('select[name^="choice-"]').selectOption('never');
+    await dialog.locator('button[data-action="ok"]').click();
+    await expect(dialog).toHaveCount(0);
+    expect(await localCount()).toBe(0);
+    expect(await slot()).toBeNull();
+
+    // Next login: not offered, not installed.
+    await pull();
+    await expectNoDialog();
+    expect(await localCount()).toBe(0);
+
+    // Its code changed elsewhere: offered again.
+    await setPackCommand('console.log("never v2")');
+    await pull();
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await expect(dialog).toContainText('never v2');
+    await closeForeignDialogs();
+    await dialog.locator('select[name^="choice-"]').selectOption('never');
+    await dialog.locator('button[data-action="ok"]').click();
+    await expect(dialog).toHaveCount(0);
+    await pull();
+    await expectNoDialog();
+
+    // Reset from the settings menu: offered again at the next login.
+    // Login toasts (e.g. "no hardware acceleration") sit over the settings
+    // window's buttons in headless Chromium.
+    await gmPage.evaluate(() => document.querySelectorAll('#notifications > *').forEach(n => n.remove()));
+    await gmPage.evaluate(() => game.settings.sheet.render({ force: true }));
+    const settings = gmPage.locator('#settings-config');
+    await settings.locator('[data-tab="omnipresence"], [data-category="omnipresence"]').first().click();
+    await settings.locator('button[data-key="omnipresence.resetMacroDecisions"]').click();
+    const confirm = gmPage.locator('dialog', { hasText: 'Forget all script macro decisions?' });
+    await expect(confirm).toBeVisible({ timeout: 10_000 });
+    await confirm.locator('button[data-action="yes"]').click();
+    await expect.poll(() => gmPage.evaluate(() => ({
+      approved: game.settings.get('omnipresence', 'approvedMacroHashes').length,
+      skipped: game.settings.get('omnipresence', 'skippedMacroKeys').length
+    }))).toEqual({ approved: 0, skipped: 0 });
+    await gmPage.evaluate(() => game.settings.sheet.close());
+    await pull();
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await closeForeignDialogs(true);
+  } finally {
+    await gmPage.evaluate(async ({ SLOT, prev, prevApproved, prevSkipped, omniId }) => {
+      for (const m of game.macros.filter(m => m.getFlag('omnipresence', 'id') === omniId)) await m.delete();
+      await game.user.update(prev ? { [`hotbar.${SLOT}`]: prev } : { [`hotbar.-=${SLOT}`]: null }, { omnipresenceInternal: true });
+      await game.settings.set('omnipresence', 'approvedMacroHashes', prevApproved);
+      await game.settings.set('omnipresence', 'skippedMacroKeys', prevSkipped);
+    }, { SLOT: NEVER_SLOT, prev: prevSlot, prevApproved, prevSkipped, omniId }).catch(() => {});
+  }
 });
 
 test('documents sharing a sync id that the upgrade cannot settle are listed and refused until the GM keeps one', async () => {

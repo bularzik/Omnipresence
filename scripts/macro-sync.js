@@ -1,6 +1,6 @@
 import { SyncRegistry } from './sync-registry.js';
 import { stripMacroLocalFields, withLocalStats } from './sync-logic.js';
-import { macroPushDecision, macroCopiesToDelete, decideScriptMacroInstall, sha256Hex } from './security-logic.js';
+import { macroPushDecision, macroCopiesToDelete, decideScriptMacroInstall, macroSkipKey, applyMacroChoices, sha256Hex } from './security-logic.js';
 import { LinkRewriter } from './link-rewriter.js';
 
 const DEBOUNCE_MS = 2000;
@@ -11,14 +11,43 @@ export class MacroSync {
   /** Client setting: SHA-256 hashes of script-macro commands this GM approved (#5). */
   static APPROVED_SETTING = 'approvedMacroHashes';
 
+  /** World setting: "never install in this world" keys (macroSkipKey: sync id + command hash). */
+  static SKIPPED_SETTING = 'skippedMacroKeys';
+
   static registerSettings() {
     game.settings.register('omnipresence', this.APPROVED_SETTING, {
       name: 'Approved script macro hashes', scope: 'client', config: false, type: Array, default: []
+    });
+    game.settings.register('omnipresence', this.SKIPPED_SETTING, {
+      name: 'Script macros never installed in this world', scope: 'world', config: false, type: Array, default: []
+    });
+    game.settings.registerMenu('omnipresence', 'resetMacroDecisions', {
+      name: 'OMNIPRESENCE.settings.resetMacroDecisions.name',
+      label: 'OMNIPRESENCE.settings.resetMacroDecisions.label',
+      hint: 'OMNIPRESENCE.settings.resetMacroDecisions.hint',
+      icon: 'fas fa-rotate-left',
+      type: MacroDecisionsReset,
+      restricted: true
     });
   }
 
   static _approvedHashes() {
     return game.settings.get('omnipresence', this.APPROVED_SETTING) ?? [];
+  }
+
+  static _skippedKeys() {
+    return game.settings.get('omnipresence', this.SKIPPED_SETTING) ?? [];
+  }
+
+  /**
+   * Forget every script-macro decision: this GM's approvals and this world's
+   * "never install" skips. Every script macro is offered again at the next
+   * login; installed macros stay installed.
+   */
+  static async resetDecisions() {
+    if (!game.user.isGM) return;
+    await game.settings.set('omnipresence', this.APPROVED_SETTING, []);
+    await game.settings.set('omnipresence', this.SKIPPED_SETTING, []);
   }
 
   /** Hash of the pack copy's canonical command — identical in every world, unlike the localized one. */
@@ -209,6 +238,7 @@ export class MacroSync {
 
     const newHotbarEntries = {};
     const approved = this._approvedHashes();
+    const skipped = this._skippedKeys();
     const needsConfirm = [];
 
     for (const compMacro of myDocs) {
@@ -233,10 +263,14 @@ export class MacroSync {
         localCommand: localMacro ? localMacro.command : null,
         packCommand: macroData.command,
         packHash,
-        approvedHashes: approved
+        approvedHashes: approved,
+        skipKey: macroSkipKey(ompId, packHash),
+        skippedKeys: skipped
       });
+      // Never install in this world: its slots stay empty here.
+      if (decision === 'skip') continue;
       if (decision === 'confirm') {
-        needsConfirm.push({ compMacro, macroData, localMacro, slots, packHash });
+        needsConfirm.push({ compMacro, macroData, localMacro, slots, packHash, ompId });
         continue;
       }
 
@@ -288,47 +322,82 @@ export class MacroSync {
 
   /**
    * One dialog per login listing every script macro that needs the GM's
-   * approval (name, owner, origin world, command). Install installs them all
-   * and remembers each command's hash; Skip installs nothing (asked again
-   * at the next login).
+   * approval (name, owner, origin world, command), each with its own choice:
+   * Install (installs it and remembers the command's hash), Skip for now
+   * (asked again at the next login) or Never install in this world
+   * (remembered until the code changes). Closing the dialog skips all.
    */
   static async _confirmScriptMacros(items) {
     const esc = foundry.utils.escapeHTML;
     const L = key => game.i18n.localize(`OMNIPRESENCE.macroConfirm.${key}`);
-    const rows = items.map(({ compMacro, macroData }) => {
+    const rows = items.map(({ compMacro, macroData }, i) => {
       const world = compMacro.getFlag('omnipresence', 'originWorld') ?? L('unknownWorld');
       const owner = compMacro.getFlag('omnipresence', 'ownerName') ?? '';
       return `
-      <section class="omnipresence-macro-confirm-item">
-        <h4>${esc(compMacro.name)}</h4>
+      <section class="omnipresence-macro-confirm-item" data-index="${i}">
+        <header>
+          <h4>${esc(compMacro.name)}</h4>
+          <select name="choice-${i}" aria-label="${esc(compMacro.name)}">
+            <option value="install">${L('install')}</option>
+            <option value="later" selected>${L('later')}</option>
+            <option value="never">${L('never')}</option>
+          </select>
+        </header>
         <p class="notes">${esc(game.i18n.format('OMNIPRESENCE.macroConfirm.origin', { owner, world }))}</p>
         <pre><code>${esc(macroData.command ?? '')}</code></pre>
       </section>`;
     }).join('');
 
-    const choice = await foundry.applications.api.DialogV2.wait({
+    const answers = await foundry.applications.api.DialogV2.wait({
       window: { title: L('title') },
+      position: { width: 520 },
       classes: ['omnipresence-macro-confirm'],
       content: `<p>${L('intro')}</p>${rows}`,
-      buttons: [
-        { action: 'install', label: L('install'), callback: () => 'install' },
-        { action: 'skip', label: L('skip'), default: true, callback: () => 'skip' }
-      ],
+      buttons: [{
+        action: 'ok', label: L('ok'), default: true,
+        callback: (_event, button) => items.map((_, i) => button.form.elements[`choice-${i}`]?.value ?? 'later')
+      }],
       rejectClose: false
     });
-    if (choice !== 'install') return;
+    if (!Array.isArray(answers)) return; // closed: skip all for now
 
-    const approved = new Set(this._approvedHashes());
+    const choices = items.map(({ ompId, packHash }, i) => ({ ompId, hash: packHash, choice: answers[i] }));
     const entries = {};
-    for (const { compMacro, macroData, localMacro, slots, packHash } of items) {
-      const installed = await this._installPulled(localMacro, macroData, compMacro.name);
-      if (!installed) continue;
+    const done = [];
+    for (const [i, { compMacro, macroData, localMacro, slots }] of items.entries()) {
+      if (choices[i].choice === 'install') {
+        const installed = await this._installPulled(localMacro, macroData, compMacro.name);
+        if (!installed) continue; // not approved: asked again next login
+        for (const slot of slots) entries[slot] = installed.id;
+      }
       // The hash of what was pulled and shown, not the live copy, which may
       // have changed while the dialog was open.
-      approved.add(packHash);
-      for (const slot of slots) entries[slot] = installed.id;
+      done.push(choices[i]);
     }
-    await game.settings.set('omnipresence', this.APPROVED_SETTING, [...approved]);
+    const next = applyMacroChoices({ approvedHashes: this._approvedHashes(), skippedKeys: this._skippedKeys(), choices: done });
+    await game.settings.set('omnipresence', this.APPROVED_SETTING, next.approvedHashes);
+    await game.settings.set('omnipresence', this.SKIPPED_SETTING, next.skippedKeys);
     await this._writeHotbar(entries);
+  }
+}
+
+/**
+ * Settings-menu entry ("Reset macro decisions"). Foundry opens a menu by
+ * rendering its class; this one renders no window of its own, only asks for
+ * confirmation and resets.
+ */
+export class MacroDecisionsReset extends foundry.applications.api.ApplicationV2 {
+  async render() {
+    const L = key => game.i18n.localize(`OMNIPRESENCE.settings.resetMacroDecisions.${key}`);
+    const ok = await foundry.applications.api.DialogV2.confirm({
+      window: { title: L('name') },
+      content: `<p>${L('confirm')}</p>`,
+      rejectClose: false
+    });
+    if (ok) {
+      await MacroSync.resetDecisions();
+      ui.notifications.info(L('done'));
+    }
+    return this;
   }
 }
