@@ -344,7 +344,10 @@ export class MacroSync {
           </select>
         </header>
         <p class="notes">${esc(game.i18n.format('OMNIPRESENCE.macroConfirm.origin', { owner, world }))}</p>
-        <pre><code>${esc(macroData.command ?? '')}</code></pre>
+        <details>
+          <summary>${L('showCode')}</summary>
+          <pre><code>${esc(macroData.command ?? '')}</code></pre>
+        </details>
       </section>`;
     }).join('');
 
@@ -352,7 +355,9 @@ export class MacroSync {
       window: { title: L('title') },
       position: { width: 520 },
       classes: ['omnipresence-macro-confirm'],
-      content: `<p>${L('intro')}</p>${rows}`,
+      // Only the list scrolls, so the OK button stays on screen however many
+      // macros there are.
+      content: `<p>${L('intro')}</p><div class="omnipresence-macro-confirm-list">${rows}</div>`,
       buttons: [{
         action: 'ok', label: L('ok'), default: true,
         callback: (_event, button) => items.map((_, i) => button.form.elements[`choice-${i}`]?.value ?? 'later')

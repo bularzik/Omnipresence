@@ -119,6 +119,15 @@
 }
 
 /* Script-macro confirmation: keep long commands readable and bounded. */
+/* Many macros: scroll the list, not the dialog, so OK stays reachable. */
+.omnipresence-macro-confirm .omnipresence-macro-confirm-list {
+  max-height: 55vh;
+  overflow-y: auto;
+  padding-right: 0.25em;
+}
+.omnipresence-macro-confirm .omnipresence-macro-confirm-item details summary {
+  cursor: pointer;
+}
 .omnipresence-macro-confirm .omnipresence-macro-confirm-item pre {
   max-height: 12em;
   overflow: auto;

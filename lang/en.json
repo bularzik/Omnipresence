@@ -131,6 +131,7 @@
   "OMNIPRESENCE.macroConfirm.later": "Skip for now",
   "OMNIPRESENCE.macroConfirm.never": "Never install in this world",
   "OMNIPRESENCE.macroConfirm.ok": "OK",
+  "OMNIPRESENCE.macroConfirm.showCode": "Show code",
   "OMNIPRESENCE.settings.resetMacroDecisions.name": "Reset Macro Decisions",
   "OMNIPRESENCE.settings.resetMacroDecisions.label": "Reset Macro Decisions",
   "OMNIPRESENCE.settings.resetMacroDecisions.hint": "Forget which synced script macros you installed or chose never to install in this world. Every script macro is offered again at your next login; installed macros stay installed.",
