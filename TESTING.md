@@ -38,12 +38,14 @@ Check which port a server is actually listening on with
 `curl -s http://localhost:<port>/api/status`.
 
 The suite runs unchanged against **Foundry v13 and v14** (`loginToFoundry`
-handles both join forms). The v14 install is `/Users/danbularzik/FoundryVTT-14.369`
-(Foundry 14.369, World B only): it serves `http://localhost:30001`, its module
-copy is `/Users/danbularzik/FoundryVTT-14.369/Data/Data/modules/omnipresence`,
-and `start-foundry.command --world=world-b` / `stop-foundry.command` in that
-folder start and stop it. Check `/api/status` for which version answers on
-which port. The v13 run is optional per change (time-boxed runs are the rule).
+handles both join forms). The v14 install is `/Users/danbularzik/FoundryVTT-14`
+(Foundry 14.371): it serves `http://localhost:30000` (the default), its module
+copy is `/Users/danbularzik/FoundryVTT-14/Data/Data/modules/omnipresence`,
+and `start-foundry.command` / `stop-foundry.command` in that folder start and
+stop it. The v13 install (`/Users/danbularzik/FoundryVTT`) serves
+`http://localhost:30013`. Check `/api/status` for which version and world
+answer on which port. The v13 run is optional per change (time-boxed runs are
+the rule).
 
 **Changing `module.json` needs a server restart**, not just a reload: Foundry reads packs and their ownership at startup. After copying a changed `module.json`, stop and start the server, then poll `/api/status` until `"active":true`.
 
