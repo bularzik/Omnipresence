@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **"Install Script Macros?" with many macros.** The list of macros now
+  scrolls inside the dialog, so the OK button stays on screen and clickable
+  however many macros are waiting.
+
+### Changed
+- Each macro's code in the "Install Script Macros?" dialog is now collapsed
+  behind a **Show code** toggle, so the list stays short; open it to read the
+  code before you install.
+
 ## [0.10.1] - 2026-11-27
 
 ### Added

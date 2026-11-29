@@ -257,6 +257,62 @@ test('never install in this world: not offered again until the code changes; res
   }
 });
 
+test('many script macros: the list scrolls, OK stays on screen, code starts collapsed', async () => {
+  test.setTimeout(90_000);
+  const COUNT = 15;
+  const ids = await gmPage.evaluate(async ({ PREFIX, COUNT }) => {
+    const ids = [];
+    const command = Array.from({ length: 8 }, (_, l) => `console.log("many line ${l}");`).join('\n');
+    for (let i = 0; i < COUNT; i++) {
+      const id = foundry.utils.randomID(16);
+      ids.push(id);
+      await Macro.create({
+        name: `${PREFIX} Many ${i}`, type: 'script', command,
+        flags: { omnipresence: { id, ownerName: game.user.name, hotbarSlots: [], originWorld: 'omni-backroom' } }
+      }, { pack: 'omnipresence.omnipresence-macros' });
+    }
+    return ids;
+  }, { PREFIX, COUNT });
+  const dialog = gmPage.locator('.omnipresence-macro-confirm', { hasText: `${PREFIX} Many 0` });
+
+  try {
+    await gmPage.evaluate(async () => {
+      const { MacroSync } = await import('/modules/omnipresence/scripts/macro-sync.js');
+      await MacroSync.pullOwn();
+    });
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await closeForeignDialogs();
+    // Earlier tests' probes may still be listed too; count only ours.
+    await expect(dialog.locator('.omnipresence-macro-confirm-item', { hasText: `${PREFIX} Many` })).toHaveCount(COUNT);
+
+    // The dialog fits the viewport and its OK button is on screen.
+    const ok = dialog.locator('button[data-action="ok"]');
+    await expect(ok).toBeInViewport({ ratio: 1 });
+    const { bottom, vh } = await dialog.evaluate(el => ({ bottom: el.getBoundingClientRect().bottom, vh: window.innerHeight }));
+    expect(bottom).toBeLessThanOrEqual(vh);
+
+    // Code is hidden until asked for.
+    const first = dialog.locator('.omnipresence-macro-confirm-item').first();
+    await expect(first.locator('pre')).toBeHidden();
+    await first.locator('summary').click();
+    await expect(first.locator('pre')).toBeVisible();
+    await expect(first.locator('pre')).toContainText('many line 0');
+    await expect(dialog.locator('.omnipresence-macro-confirm-item').nth(1).locator('pre')).toBeHidden();
+
+    // The last macro is reachable by scrolling the list.
+    const last = dialog.locator('.omnipresence-macro-confirm-item').last();
+    await last.locator('select').scrollIntoViewIfNeeded();
+    await expect(last.locator('select')).toBeInViewport();
+
+    await ok.click(); // all default to Skip for now
+    await expect(dialog).toHaveCount(0);
+    expect(await gmPage.evaluate(ids => game.macros.filter(m => ids.includes(m.getFlag('omnipresence', 'id'))).length, ids)).toBe(0);
+  } finally {
+    await closeForeignDialogs(true).catch(() => {});
+    await sweepProbes(gmPage, `${PREFIX} Many`).catch(() => {});
+  }
+});
+
 test('documents sharing a sync id that the upgrade cannot settle are listed and refused until the GM keeps one', async () => {
   test.setTimeout(90_000);
   const ids = await gmPage.evaluate(async (PREFIX) => {
