@@ -205,11 +205,11 @@ export function buildCrossingRows({ record, from, destSnapshot, rules }) {
  * applied: [{ rowId, value, destItemId }]   dismissed: [rowId]
  * The source baseline moves to the source's current value for each such row.
  * The destination baseline moves only for the items touched (to what the
- * destination looks like after the write) and by the amount applied for
- * currency, so destination changes this crossing did not touch stay visible
+ * destination looks like after the write) and, for currency, by the amount the
+ * destination really changed (destSnapshotBefore to destSnapshotAfter), so destination changes this crossing did not touch stay visible
  * to a crossing in the other direction.
  */
-export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotAfter, complete, now }) {
+export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotBefore, destSnapshotAfter, complete, now }) {
   const r = clone(record);
   const to = otherSide(from);
   const source = r.sides[from].snapshot;
@@ -271,7 +271,14 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
         break;
       case 'currency':
         bFrom.currencyGp = source.currencyGp;
-        if (a) bTo.currencyGp = Math.round(((bTo.currencyGp ?? 0) + (Number(a.value) || 0)) * 100) / 100;
+        if (a) {
+          // Advance by what the destination really changed (rounding and clamping
+          // at zero can make that differ from the request), so nothing echoes back.
+          const real = destSnapshotBefore && after.currencyGp != null
+            ? after.currencyGp - (destSnapshotBefore.currencyGp ?? 0)
+            : (Number(a.value) || 0);
+          bTo.currencyGp = Math.round(((bTo.currencyGp ?? 0) + real) * 100) / 100;
+        }
         break;
       default:
         break;

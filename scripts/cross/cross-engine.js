@@ -377,6 +377,7 @@ export class CrossEngine {
     const esc = safeText;
     const num = (id, fallback) => (Number.isFinite(Number(values[id])) && values[id] !== '' && values[id] != null ? Number(values[id]) : fallback);
 
+    const destSnapshotBefore = extractSnapshot(game.system.id, actor.toObject());
     const applied = [];
     const skipped = [];
     const skippedIds = [];
@@ -440,7 +441,7 @@ export class CrossEngine {
       // Re-read inside the serialized section: a publish may have landed meanwhile.
       const latest = (await LinkStore.get(record.pairId)) ?? record;
       const next = applyCrossingToRecord({
-        record: latest, from, rows, applied, dismissed: dismissIds, destSnapshotAfter,
+        record: latest, from, rows, applied, dismissed: dismissIds, destSnapshotBefore, destSnapshotAfter,
         complete: complete && !failure, now: new Date().toISOString()
       });
       await LinkStore.save(next);

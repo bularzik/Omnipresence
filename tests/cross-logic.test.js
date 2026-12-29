@@ -523,3 +523,31 @@ test('nextPendingLevel never lowers a pending level-up', () => {
   assert.equal(nextPendingLevel({ current: 3, changed: 3, credited: 3 }), null);
   assert.equal(nextPendingLevel({ current: 4, changed: 4, credited: 2 }), null);
 });
+
+test('currency: a rounded-away change does not echo back (A)', () => {
+  const base = { home: snap('dnd5e', 5, { currencyGp: 100 }), away: snap('daggerheart', 3, { currencyGp: 300 }) };
+  const cur = { home: snap('dnd5e', 5, { currencyGp: 130 }), away: base.away };
+  const r = linked({ base, cur });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: base.away, rules });
+  // The Daggerheart side rounds +30 gp to no change.
+  const next = applyCrossingToRecord({ record: r, from: 'home', rows, applied: [{ rowId: 'currency', value: 30 }], dismissed: [], destSnapshotBefore: base.away, destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.equal(next.baseline.away.currencyGp, 300);
+  next.sides.away.publishedAt = '2026-01-04T00:00:00.000Z';
+  const back = buildCrossingRows({ record: next, from: 'away', destSnapshot: next.sides.home.snapshot, rules });
+  assert.equal(back.rows.some(x => x.kind === 'currency'), false);
+});
+
+test('currency: a clamped change does not echo back (B)', () => {
+  const base = { home: snap('dnd5e', 5, { currencyGp: 1000 }), away: snap('daggerheart', 3, { currencyGp: 200 }) };
+  const cur = { home: snap('dnd5e', 5, { currencyGp: 500 }), away: base.away };
+  const r = linked({ base, cur });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: base.away, rules });
+  assert.equal(rowOf(rows, 'currency').suggested, -500);
+  const awayAfter = snap('daggerheart', 3, { currencyGp: 0 });   // clamped at zero
+  const next = applyCrossingToRecord({ record: r, from: 'home', rows, applied: [{ rowId: 'currency', value: -500 }], dismissed: [], destSnapshotBefore: base.away, destSnapshotAfter: awayAfter, complete: false, now: T2 });
+  assert.equal(next.baseline.away.currencyGp, 0);
+  next.sides.away.snapshot = awayAfter;
+  next.sides.away.publishedAt = '2026-01-04T00:00:00.000Z';
+  const back = buildCrossingRows({ record: next, from: 'away', destSnapshot: next.sides.home.snapshot, rules });
+  assert.equal(back.rows.some(x => x.kind === 'currency'), false);
+});
