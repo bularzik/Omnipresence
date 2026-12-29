@@ -29,7 +29,8 @@
     { "name": "omnipresence-shadowdark",  "type": "Actor", "system": "shadowdark",  "path": "packs/omnipresence-shadowdark",  "label": "Omnipresence — Shadowdark",          "ownership": { "PLAYER": "NONE", "TRUSTED": "NONE", "ASSISTANT": "OWNER" } },
     { "name": "omnipresence-CoC7",        "type": "Actor", "system": "CoC7",        "path": "packs/omnipresence-CoC7",        "label": "Omnipresence — Call of Cthulhu 7e",  "ownership": { "PLAYER": "NONE", "TRUSTED": "NONE", "ASSISTANT": "OWNER" } },
     { "name": "omnipresence-macros",      "type": "Macro",                          "path": "packs/omnipresence-macros",      "label": "Omnipresence — Macros",              "ownership": { "PLAYER": "NONE", "TRUSTED": "NONE", "ASSISTANT": "OWNER" } },
-    { "name": "omnipresence-journals",    "type": "JournalEntry",                   "path": "packs/omnipresence-journals",    "label": "Omnipresence — Journals",            "ownership": { "PLAYER": "NONE", "TRUSTED": "NONE", "ASSISTANT": "OWNER" } }
+    { "name": "omnipresence-journals",    "type": "JournalEntry",                   "path": "packs/omnipresence-journals",    "label": "Omnipresence — Journals",            "ownership": { "PLAYER": "NONE", "TRUSTED": "NONE", "ASSISTANT": "OWNER" } },
+    { "name": "omnipresence-links",       "type": "JournalEntry",                   "path": "packs/omnipresence-links",       "label": "Omnipresence — Linked Characters",   "ownership": { "PLAYER": "NONE", "TRUSTED": "NONE", "ASSISTANT": "OWNER" } }
   ],
   "relationships": {
     "systems": [
