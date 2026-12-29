@@ -185,3 +185,90 @@ export function buildCrossingRows({ record, from, destSnapshot, rules }) {
   if (unpublished && rows.length === 0) return stale;
   return { rows, stale: false };
 }
+
+// ---------------------------------------------------------------- baseline advance
+
+/**
+ * Advance the baseline for the rows the GM applied or dismissed and nothing
+ * else, so every other row is offered again by buildCrossingRows.
+ *
+ * applied: [{ rowId, value, destItemId }]   dismissed: [rowId]
+ * The source baseline moves to the source's current value for each such row.
+ * The destination baseline moves only for the items touched (to what the
+ * destination looks like after the write) and by the amount applied for
+ * currency, so destination changes this crossing did not touch stay visible
+ * to a crossing in the other direction.
+ */
+export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotAfter, complete, now }) {
+  const r = clone(record);
+  const to = otherSide(from);
+  const source = r.sides[from].snapshot;
+  const bFrom = r.baseline[from];
+  const bTo = r.baseline[to];
+  const after = destSnapshotAfter ?? {};
+
+  const appliedBy = new Map((applied ?? []).map(a => [a.rowId, a]));
+  const dismissedSet = new Set(dismissed ?? []);
+  const setItem = (snapshot, item) => {
+    snapshot.items ??= [];
+    const i = snapshot.items.findIndex(x => x.id === item.id);
+    if (i === -1) snapshot.items.push(clone(item)); else snapshot.items[i] = clone(item);
+  };
+  const dropItem = (snapshot, id) => { snapshot.items = (snapshot.items ?? []).filter(x => x.id !== id); };
+
+  for (const row of rows ?? []) {
+    const a = appliedBy.get(row.id);
+    const handled = a || dismissedSet.has(row.id);
+    if (!handled) continue;
+
+    switch (row.kind) {
+      case 'level':
+        bFrom.level = source.level;
+        if (a) r.sides[to].creditedLevel = (r.sides[to].creditedLevel ?? 0) + (Number(a.value) || 0);
+        r.sides[from].creditedLevel = source.level;
+        break;
+      case 'note': {
+        const id = row.id.slice('note:'.length);
+        const entry = (source.progression ?? []).find(p => p.id === id);
+        bFrom.progression ??= [];
+        if (entry && !bFrom.progression.some(p => p.id === id)) bFrom.progression.push(clone(entry));
+        break;
+      }
+      case 'itemGained': {
+        const s = byId(source.items, row.sourceItemId);
+        if (s) setItem(bFrom, s);
+        if (a) {
+          r.itemMap.push({ [from]: row.sourceItemId, [to]: a.destItemId ?? null });
+          const d = byId(after.items, a.destItemId);
+          if (d) setItem(bTo, d);
+        } else {
+          r.itemMap.push({ [from]: row.sourceItemId, [to]: null });
+        }
+        break;
+      }
+      case 'itemQuantity': {
+        const s = byId(source.items, row.sourceItemId);
+        if (s) setItem(bFrom, s);
+        if (a) {
+          const d = byId(after.items, row.destItemId);
+          if (d) setItem(bTo, d);
+        }
+        break;
+      }
+      case 'itemLost':
+        dropItem(bFrom, row.sourceItemId);
+        if (a) dropItem(bTo, row.destItemId);
+        break;
+      case 'currency':
+        bFrom.currencyGp = source.currencyGp;
+        if (a) bTo.currencyGp = Math.round(((bTo.currencyGp ?? 0) + (Number(a.value) || 0)) * 100) / 100;
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (complete) r.storyAt = to;
+  r.baselineAt = now;
+  return r;
+}

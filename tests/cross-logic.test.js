@@ -320,3 +320,133 @@ test('buildCrossingRows does not mutate its input', () => {
   buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules });
   assert.deepEqual(r, before);
 });
+
+// ---------------------------------------------------------------- baseline advance
+import { applyCrossingToRecord } from '../scripts/cross/cross-logic.js';
+
+const T2 = '2026-01-03T00:00:00.000Z';
+
+test('applying a level row raises the destination credit and the level does not come back', () => {
+  const home5 = snap('dnd5e', 5);
+  const r = linked({
+    base: { home: home5, away: snap('daggerheart', 3) },
+    cur: { home: home5, away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'away', destSnapshot: home5, rules });
+  const next = applyCrossingToRecord({ record: r, from: 'away', rows, applied: [{ rowId: 'level', value: 2 }], dismissed: [], destSnapshotAfter: home5, complete: false, now: T2 });
+  assert.equal(next.sides.home.creditedLevel, 7);
+  assert.equal(next.sides.away.creditedLevel, 4);
+  assert.equal(next.baseline.away.level, 4);
+  assert.equal(next.baselineAt, T2);
+  assert.equal(buildCrossingRows({ record: next, from: 'away', destSnapshot: home5, rules }).rows.some(x => x.kind === 'level'), false);
+});
+
+test('a dismissed level row moves only the source credit', () => {
+  const home5 = snap('dnd5e', 5);
+  const r = linked({
+    base: { home: home5, away: snap('daggerheart', 3) },
+    cur: { home: home5, away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'away', destSnapshot: home5, rules });
+  const next = applyCrossingToRecord({ record: r, from: 'away', rows, applied: [], dismissed: ['level'], destSnapshotAfter: home5, complete: false, now: T2 });
+  assert.equal(next.sides.home.creditedLevel, 5);
+  assert.equal(next.sides.away.creditedLevel, 4);
+});
+
+function gemRecord() {
+  const base = { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 3)] }), away: snap('daggerheart', 3, { items: [it('y2', 'Potion', 3)] }) };
+  const cur = { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 3), it('n', 'Gem', 1, 'loot')] }), away: base.away };
+  return { base, cur, record: linked({ base, cur, itemMap: [{ home: 'y', away: 'y2' }] }) };
+}
+
+test('an item row left unticked reappears; a dismissed one does not and leaves a null map entry', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  assert.deepEqual(rows.map(r => r.id), ['gained:n']);
+
+  const left = applyCrossingToRecord({ record, from: 'home', rows, applied: [], dismissed: [], destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.deepEqual(buildCrossingRows({ record: left, from: 'home', destSnapshot: base.away, rules }).rows.map(r => r.id), ['gained:n']);
+
+  const dismissed = applyCrossingToRecord({ record, from: 'home', rows, applied: [], dismissed: ['gained:n'], destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.deepEqual(dismissed.itemMap, [{ home: 'y', away: 'y2' }, { home: 'n', away: null }]);
+  assert.deepEqual(buildCrossingRows({ record: dismissed, from: 'home', destSnapshot: base.away, rules }).rows, []);
+});
+
+test('an applied gained item maps both ids and later quantity changes are qty rows, not gained', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  const awayAfter = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3), it('n2', 'Gem', 1, 'loot')] });
+  const next = applyCrossingToRecord({ record, from: 'home', rows, applied: [{ rowId: 'gained:n', value: 1, destItemId: 'n2' }], dismissed: [], destSnapshotAfter: awayAfter, complete: false, now: T2 });
+  assert.deepEqual(next.itemMap, [{ home: 'y', away: 'y2' }, { home: 'n', away: 'n2' }]);
+  assert.ok(next.baseline.home.items.some(i => i.id === 'n'));
+  assert.ok(next.baseline.away.items.some(i => i.id === 'n2'));
+
+  // The player now has two gems; the source republishes.
+  next.sides.home.snapshot = snap('dnd5e', 5, { items: [it('y', 'Potion', 3), it('n', 'Gem', 2, 'loot')] });
+  next.sides.home.publishedAt = '2026-01-04T00:00:00.000Z';
+  const again = buildCrossingRows({ record: next, from: 'home', destSnapshot: awayAfter, rules }).rows;
+  assert.deepEqual(again.map(r => r.id), ['qty:n']);
+  assert.equal(again[0].suggested, 2);
+});
+
+test('complete flips the story marker; not completing leaves it', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  const args = { record, from: 'home', rows, applied: [], dismissed: [], destSnapshotAfter: base.away, now: T2 };
+  assert.equal(applyCrossingToRecord({ ...args, complete: true }).storyAt, 'away');
+  assert.equal(applyCrossingToRecord({ ...args, complete: false }).storyAt, 'away');   // fixture starts at away
+  const atHome = { ...record, storyAt: 'home' };
+  assert.equal(applyCrossingToRecord({ ...args, record: atHome, complete: false }).storyAt, 'home');
+  assert.equal(applyCrossingToRecord({ ...args, record: atHome, complete: true }).storyAt, 'away');
+});
+
+test('a destination change this crossing did not touch still shows in the other direction', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  // Meanwhile the away side gained a hat on its own.
+  const awayNow = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3), it('q', 'Hat', 1, 'loot'), it('n2', 'Gem', 1, 'loot')] });
+  const next = applyCrossingToRecord({ record, from: 'home', rows, applied: [{ rowId: 'gained:n', value: 1, destItemId: 'n2' }], dismissed: [], destSnapshotAfter: awayNow, complete: false, now: T2 });
+  next.sides.away.snapshot = awayNow;
+  next.sides.away.publishedAt = '2026-01-04T00:00:00.000Z';
+  const back = buildCrossingRows({ record: next, from: 'away', destSnapshot: next.sides.home.snapshot, rules }).rows;
+  assert.deepEqual(back.map(r => r.id), ['gained:q']);
+});
+
+test('applied currency moves the destination baseline by the amount applied', () => {
+  const base = { home: snap('dnd5e', 5, { currencyGp: 100 }), away: snap('daggerheart', 3, { currencyGp: 1000 }) };
+  const r = linked({ base, cur: { home: base.home, away: snap('daggerheart', 3, { currencyGp: 1200 }) } });
+  const { rows } = buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules });
+  const next = applyCrossingToRecord({ record: r, from: 'away', rows, applied: [{ rowId: 'currency', value: 200 }], dismissed: [], destSnapshotAfter: snap('dnd5e', 5, { currencyGp: 330 }), complete: false, now: T2 });
+  assert.equal(next.baseline.away.currencyGp, 1200);
+  assert.equal(next.baseline.home.currencyGp, 300);   // 30 gp earned at home since stays visible
+});
+
+test('applied lost and quantity rows update both baselines', () => {
+  const baseHome = snap('dnd5e', 5, { items: [it('y', 'Potion', 3), it('z', 'Rope', 1, 'loot')] });
+  const baseAway = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3), it('z2', 'Rope', 1, 'loot')] });
+  const r = linked({
+    base: { home: baseHome, away: baseAway },
+    cur: { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 1)] }), away: baseAway },
+    itemMap: [{ home: 'y', away: 'y2' }, { home: 'z', away: 'z2' }]
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: baseAway, rules });
+  const after = snap('daggerheart', 3, { items: [it('y2', 'Potion', 1)] });
+  const next = applyCrossingToRecord({ record: r, from: 'home', rows, applied: [{ rowId: 'qty:y', value: 1 }, { rowId: 'lost:z', value: 0 }], dismissed: [], destSnapshotAfter: after, complete: false, now: T2 });
+  assert.deepEqual(next.baseline.home.items.map(i => [i.id, i.quantity]), [['y', 1]]);
+  assert.deepEqual(next.baseline.away.items.map(i => [i.id, i.quantity]), [['y2', 1]]);
+  assert.equal(next.itemMap.length, 2);
+  assert.deepEqual(buildCrossingRows({ record: next, from: 'home', destSnapshot: after, rules }).rows, []);
+});
+
+test('applyCrossingToRecord does not mutate its input', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  const before = structuredClone(record);
+  const args = { applied: [{ rowId: 'gained:n', value: 1, destItemId: 'n2' }], destSnapshotAfter: base.away };
+  const argsBefore = structuredClone(args);
+  applyCrossingToRecord({ record, from: 'home', rows, ...args, dismissed: [], complete: true, now: T2 });
+  assert.deepEqual(record, before);
+  assert.deepEqual(args, argsBefore);
+});
