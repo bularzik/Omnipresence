@@ -136,5 +136,22 @@
   "OMNIPRESENCE.settings.resetMacroDecisions.label": "Reset Macro Decisions",
   "OMNIPRESENCE.settings.resetMacroDecisions.hint": "Forget which synced script macros you installed or chose never to install in this world. Every script macro is offered again at your next login; installed macros stay installed.",
   "OMNIPRESENCE.settings.resetMacroDecisions.confirm": "Forget all script macro decisions? Your approvals and this world's \"never install\" choices are cleared, and every synced script macro is offered again at your next login. Macros already installed stay installed.",
-  "OMNIPRESENCE.settings.resetMacroDecisions.done": "Omnipresence: script macro decisions reset. You'll be asked again at your next login."
+  "OMNIPRESENCE.settings.resetMacroDecisions.done": "Omnipresence: script macro decisions reset. You'll be asked again at your next login.",
+  "OMNIPRESENCE.contextMenu.crossLink": "Link to another system…",
+  "OMNIPRESENCE.cross.link.title": "Link to another system",
+  "OMNIPRESENCE.cross.link.intro": "{name} will get an analogue in another game system. Nothing is created until a GM opens a world running that system.",
+  "OMNIPRESENCE.cross.link.destination": "Destination system",
+  "OMNIPRESENCE.cross.link.level": "Level",
+  "OMNIPRESENCE.cross.link.scores": "Scores (by rule, editable)",
+  "OMNIPRESENCE.cross.link.picks": "Suggested class, origin and background",
+  "OMNIPRESENCE.cross.link.class": "Class",
+  "OMNIPRESENCE.cross.link.origin": "Ancestry / species",
+  "OMNIPRESENCE.cross.link.background": "Community / background",
+  "OMNIPRESENCE.cross.link.pickOne": "Pick one",
+  "OMNIPRESENCE.cross.link.picksNote": "Confirmed when the character is created in the other world.",
+  "OMNIPRESENCE.cross.link.items": "Items to carry",
+  "OMNIPRESENCE.cross.link.excludeNote": "Tick an item to leave it out.",
+  "OMNIPRESENCE.cross.link.notCarried": "Not carried: hit points, spell slots, hit dice, conditions.",
+  "OMNIPRESENCE.cross.link.confirm": "Link",
+  "OMNIPRESENCE.cross.link.done": "{name} is ready to cross. Open a world running {system} as a GM to create the analogue."
 }

@@ -117,3 +117,23 @@ test('directory context-menu entries carry both v13 and v14 field names', async 
   entry.callback(target);
   assert.deepEqual(seen, [target, target]);
 });
+
+test('registers the cross-system publish hooks beside the same-system ones', async () => {
+  const onCalls = [];
+  globalThis.Hooks = {
+    on: (name, fn) => onCalls.push({ name, fn }),
+    once: () => {}
+  };
+  globalThis.foundry = {
+    applications: {
+      api: { ApplicationV2: class {}, HandlebarsApplicationMixin: (Base) => Base }
+    }
+  };
+
+  await import('../omnipresence.js?cross-hooks');
+
+  const cross = name => onCalls.filter(c => c.name === name && /CrossEngine/.test(c.fn.toString())).length;
+  for (const h of ['updateActor', 'createItem', 'updateItem', 'deleteItem', 'createActiveEffect', 'updateActiveEffect', 'deleteActiveEffect']) {
+    assert.equal(cross(h), 1, `expected one cross-system publish handler on '${h}'`);
+  }
+});

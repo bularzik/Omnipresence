@@ -1,0 +1,175 @@
+import { LinkStore } from './link-store.js';
+import { extractSnapshot, isCrossSupported } from './systems/index.js';
+import { getPairRules } from './pair-rules.js';
+import { buildLinkPlan, createPairRecord, sideOf } from './cross-logic.js';
+import { Bindings } from '../bindings.js';
+import { SyncRegistry } from '../sync-registry.js';
+
+const PUBLISH_DEBOUNCE_MS = 2000;
+
+/**
+ * Orchestration for cross-system linked characters. Foundry-coupled; every
+ * decision that can live in cross-logic.js does.
+ */
+export class CrossEngine {
+  static OVERRIDES_SETTING = 'crossPickOverrides';
+
+  /** omniId -> { pairId, side, status } for this world's actors, kept for synchronous menu conditions. */
+  static linkIndex = new Map();
+  static _timers = new Map();
+  static _queue = Promise.resolve();
+
+  static registerSettings() {
+    game.settings.register('omnipresence', this.OVERRIDES_SETTING, {
+      name: 'Cross-system pick overrides', scope: 'world', config: false, type: Object, default: {}
+    });
+  }
+
+  /** The feature is a silent no-op unless the system is supported, the links pack exists and this is Foundry 14+. */
+  static available() {
+    return (game.release?.generation ?? 0) >= 14
+      && isCrossSupported(game.system.id)
+      && !!LinkStore.pack;
+  }
+
+  static overrides() {
+    try {
+      return game.settings.get('omnipresence', this.OVERRIDES_SETTING) ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** Rebuild linkIndex from the links pack. */
+  static async refreshIndex() {
+    this.linkIndex = new Map();
+    if (!this.available()) return;
+    for (const record of await LinkStore.all()) {
+      for (const side of ['home', 'away']) {
+        const omniId = record.sides?.[side]?.omniId;
+        if (omniId) this.linkIndex.set(omniId, { pairId: record.pairId, side, status: record.status });
+      }
+    }
+  }
+
+  static async init() {
+    if (!this.available()) return;
+    await this.refreshIndex();
+  }
+
+  /** The record and side for a local actor, trusting the record plus the binding. */
+  static async recordFor(actor) {
+    if (!this.available()) return null;
+    const omniId = actor?.getFlag('omnipresence', 'id');
+    if (!omniId) return null;
+    const record = await LinkStore.findByOmniId(omniId);
+    if (!record) return null;
+    const side = sideOf(record, omniId);
+    if (!side) return null;
+    if (!Bindings.isBoundTo(actor)) return null;
+    return { record, side };
+  }
+
+  /** The local actor that is `side` of `record`, if it lives in this world. */
+  static localActorFor(record, side) {
+    const omniId = record?.sides?.[side]?.omniId;
+    if (!omniId) return null;
+    return game.actors.find(a => a.getFlag('omnipresence', 'id') === omniId && Bindings.isBoundTo(a)) ?? null;
+  }
+
+  /** Serialize pack read-modify-writes so parallel publishes never drop each other. */
+  static _enqueue(fn) {
+    const run = this._queue.then(fn);
+    this._queue = run.catch(err => console.error('Omnipresence | cross-system write failed', err));
+    return run;
+  }
+
+  static async publish(actor) {
+    if (!game.user.isGM || !this.available()) return;
+    return this._enqueue(async () => {
+      const found = await this.recordFor(actor);
+      if (!found) return;
+      const { record, side } = found;
+      record.sides[side] = {
+        ...record.sides[side],
+        snapshot: extractSnapshot(game.system.id, actor.toObject()),
+        publishedAt: new Date().toISOString(),
+        worldId: game.world.id,
+        worldTitle: game.world.title,
+        ownerName: SyncRegistry.resolveOwnerName(actor)
+      };
+      await LinkStore.save(record);
+    });
+  }
+
+  static debouncedPublish(actor) {
+    const id = actor.id;
+    clearTimeout(this._timers.get(id));
+    this._timers.set(id, setTimeout(() => {
+      this._timers.delete(id);
+      this.publish(actor).catch(err => console.error('Omnipresence | publish failed for', actor.name, err));
+    }, PUBLISH_DEBOUNCE_MS));
+  }
+
+  static cancelPending() {
+    for (const t of this._timers.values()) clearTimeout(t);
+    this._timers.clear();
+  }
+
+  /**
+   * Hook entry for actor and embedded changes: only the active GM publishes,
+   * only actors that carry a link id, never for the module's own writes.
+   */
+  static onActorChange(actor, options) {
+    if (options?.omnipresenceInternal || !actor || actor.pack) return;
+    if (!game.users.activeGM?.isSelf) return;
+    if (!this.available()) return;
+    const omniId = actor.getFlag('omnipresence', 'id');
+    if (!omniId || !this.linkIndex.has(omniId)) return;
+    this.debouncedPublish(actor);
+  }
+
+  /** Whether `actor` can start a link: a GM, a character, supported, no record yet. */
+  static canStartLink(actor) {
+    if (!game.user.isGM || !this.available()) return false;
+    if (actor?.type !== 'character') return false;
+    const omniId = actor.getFlag('omnipresence', 'id');
+    return !(omniId && this.linkIndex.has(omniId));
+  }
+
+  /**
+   * Link `actor` (the home side) to a new analogue in `awaySystem`. Writes a
+   * pending pair record; the away character is created later, in a world
+   * running that system. Does not enroll the actor in same-system sync.
+   */
+  static async startLink(actor, { awaySystem, excludedItemIds = [], scores } = {}) {
+    if (!game.user.isGM) throw new Error('Only a GM can link characters.');
+    if (!this.available()) throw new Error('Cross-system links are not available here.');
+    const rules = getPairRules(game.system.id, awaySystem);
+    if (!rules) throw new Error(`No rules for ${game.system.id} and ${awaySystem}.`);
+    if (await this.recordFor(actor)) throw new Error(`${actor.name} is already linked.`);
+
+    let omniId = actor.getFlag('omnipresence', 'id');
+    if (!omniId) {
+      omniId = foundry.utils.randomID(16);
+      await actor.update({ 'flags.omnipresence.id': omniId }, { omnipresenceInternal: true });
+    }
+    await Bindings.bind(actor);
+
+    const snapshot = extractSnapshot(game.system.id, actor.toObject());
+    const plan = buildLinkPlan({ snapshot, to: awaySystem, rules, overrides: this.overrides() });
+    if (scores) plan.scores = scores;
+    const record = createPairRecord({
+      pairId: foundry.utils.randomID(16),
+      now: new Date().toISOString(),
+      home: {
+        system: game.system.id, omniId, worldId: game.world.id, worldTitle: game.world.title,
+        ownerName: SyncRegistry.resolveOwnerName(actor), snapshot
+      },
+      awaySystem, plan, excludedItemIds
+    });
+    await this._enqueue(() => LinkStore.save(record));
+    await this.refreshIndex();
+    return record;
+  }
+}

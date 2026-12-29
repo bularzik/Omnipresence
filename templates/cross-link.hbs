@@ -1,0 +1,38 @@
+<section class="omnipresence-cross-link">
+  <p class="notes">{{localize "OMNIPRESENCE.cross.link.intro" name=actorName}}</p>
+  <div class="form-group">
+    <label>{{localize "OMNIPRESENCE.cross.link.destination"}}</label>
+    <select name="awaySystem">
+      {{#each destinations}}<option value="{{this.id}}" {{#if this.selected}}selected{{/if}}>{{this.id}}</option>{{/each}}
+    </select>
+  </div>
+  {{#if plan}}
+  <h3 class="omnipresence-section">{{localize "OMNIPRESENCE.cross.link.level"}}</h3>
+  <p class="omnipresence-cross-level">{{homeLevel}} &rarr; <strong>{{plan.level}}</strong></p>
+
+  <h3 class="omnipresence-section">{{localize "OMNIPRESENCE.cross.link.scores"}}</h3>
+  <div class="omnipresence-cross-scores">
+    {{#each scores}}
+    <label>{{this.label}} <input type="number" data-score="{{this.key}}" value="{{this.value}}"></label>
+    {{/each}}
+  </div>
+
+  <h3 class="omnipresence-section">{{localize "OMNIPRESENCE.cross.link.picks"}}</h3>
+  <dl class="omnipresence-cross-picks">
+    {{#each suggestions}}<dt>{{this.label}}</dt><dd>{{this.value}}</dd>{{/each}}
+  </dl>
+  <p class="notes">{{localize "OMNIPRESENCE.cross.link.picksNote"}}</p>
+
+  <h3 class="omnipresence-section">{{localize "OMNIPRESENCE.cross.link.items"}}</h3>
+  <ul class="omnipresence-cross-items">
+    {{#each items}}
+    <li><label><input type="checkbox" name="exclude" value="{{this.id}}"> {{this.name}} <span class="notes">&times; {{this.quantity}} ({{this.kind}})</span></label></li>
+    {{/each}}
+  </ul>
+  <p class="notes">{{localize "OMNIPRESENCE.cross.link.excludeNote"}}</p>
+  <p class="notes">{{localize "OMNIPRESENCE.cross.link.notCarried"}}</p>
+  {{/if}}
+  <footer class="form-footer">
+    <button type="button" data-action="confirm" {{#unless plan}}disabled{{/unless}}><i class="fas fa-link"></i> {{localize "OMNIPRESENCE.cross.link.confirm"}}</button>
+  </footer>
+</section>
