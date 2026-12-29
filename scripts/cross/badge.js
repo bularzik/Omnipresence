@@ -8,6 +8,24 @@ import { extractSnapshot } from './systems/index.js';
  * textContent only. Never disables or locks anything.
  */
 export function registerCrossBadge() {
+  // GM-only header button on the Actors directory while characters wait here.
+  Hooks.on('renderActorDirectory', (_app, element) => {
+    if (!game.user.isGM || !CrossEngine.available() || !CrossEngine.pendingHere) return;
+    const bar = element.querySelector('.header-actions') ?? element.querySelector('.directory-header');
+    if (!bar || bar.querySelector('.omnipresence-pending-button')) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'omnipresence-pending-button';
+    const icon = document.createElement('i');
+    icon.className = 'fas fa-user-clock';
+    button.append(icon, ` ${game.i18n.localize('OMNIPRESENCE.cross.pending.button')} (${CrossEngine.pendingHere})`);
+    button.addEventListener('click', async () => {
+      const { PendingScreen } = await import('./pending-screen.js');
+      new PendingScreen().render(true);
+    });
+    bar.append(button);
+  });
+
   Hooks.on('renderApplicationV2', (app, element) => {
     const actor = app.document ?? app.actor;
     if (actor?.documentName !== 'Actor') return;

@@ -21,8 +21,9 @@ export class CreateScreen extends HandlebarsApplicationMixin(ApplicationV2) {
     main: { template: 'modules/omnipresence/templates/cross-create.hbs' }
   };
 
-  constructor({ record, ...options } = {}) {
+  constructor({ record, onDone, ...options } = {}) {
     super({ ...options, id: `omnipresence-cross-create-${record.pairId}` });
+    this.onDone = onDone;
     this.record = record;
     this.pickOptions = null;
     this.sel = null;
@@ -97,6 +98,8 @@ export class CreateScreen extends HandlebarsApplicationMixin(ApplicationV2) {
     try {
       const actor = await CrossEngine.createAway(this.record, picks);
       if (actor) ui.notifications.info(game.i18n.format('OMNIPRESENCE.cross.create.done', { name: safeText(actor.name) }));
+      await CrossEngine.refreshIndex();
+      this.onDone?.();
     } catch (err) {
       console.error('Omnipresence | creating the linked character failed', err);
       ui.notifications.error(safeText(err.message));

@@ -1,0 +1,17 @@
+<section class="omnipresence-cross-pending">
+  {{#if entries.length}}
+  <p class="notes">{{localize "OMNIPRESENCE.cross.pending.intro"}}</p>
+  <ul class="omnipresence-cross-rows">
+    {{#each entries}}
+    <li>
+      <label><strong>{{this.name}}</strong> <span class="notes">{{this.fromSystem}}{{#if this.level}} · {{localize "OMNIPRESENCE.cross.pending.level"}} {{this.level}}{{/if}}</span></label>
+      <button type="button" data-action="create" data-pair="{{this.pairId}}"><i class="fas fa-user-plus"></i> {{localize "OMNIPRESENCE.cross.pending.create"}}</button>
+      <button type="button" data-action="decline" data-pair="{{this.pairId}}" data-name="{{this.name}}"><i class="fas fa-ban"></i> {{localize "OMNIPRESENCE.cross.pending.decline"}}</button>
+    </li>
+    {{/each}}
+  </ul>
+  {{else}}
+  <p class="notes">{{localize "OMNIPRESENCE.cross.pending.none"}}</p>
+  {{/if}}
+  <footer class="form-footer"><button type="button" data-action="later">{{localize "OMNIPRESENCE.cross.pending.later"}}</button></footer>
+</section>

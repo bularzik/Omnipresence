@@ -622,3 +622,24 @@ test('snapshotChanged: any real difference, or a missing stored snapshot, is a c
   assert.equal(snapshotChanged(a, { ...a, items: [] }), true);
   assert.equal(snapshotChanged(null, null), false);
 });
+
+// ---------------------------------------------------------------- pending list
+import { pendingEntries } from '../scripts/cross/cross-logic.js';
+
+test('pendingEntries lists usable pending records for this system and skips the rest', () => {
+  const good = (id, name, sys = 'daggerheart', status = 'pending') => ({ pairId: id, status, sides: { home: { system: 'dnd5e', snapshot: { name, level: 5 } }, away: { system: sys } }, plan: { level: 3 } });
+  const records = [
+    good('a', 'Tess'),
+    good('b', 'Other system', 'pf2e'),
+    good('c', 'Already linked', 'daggerheart', 'linked'),
+    { pairId: 'd', status: 'pending', sides: { home: { system: 'dnd5e', snapshot: null }, away: { system: 'daggerheart' } } },
+    { pairId: 'e', status: 'pending' },
+    null,
+    good('f', 'Mara')
+  ];
+  const out = pendingEntries(records, 'daggerheart');
+  assert.deepEqual(out.map(e => e.pairId), ['a', 'f']);
+  assert.deepEqual(out[0], { pairId: 'a', name: 'Tess', fromSystem: 'dnd5e', level: 3 });
+  assert.deepEqual(pendingEntries([], 'daggerheart'), []);
+  assert.deepEqual(pendingEntries(null, 'daggerheart'), []);
+});

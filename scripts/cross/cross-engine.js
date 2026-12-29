@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -19,6 +19,8 @@ export class CrossEngine {
 
   /** omniId -> { pairId, side, status } for this world's actors, kept for synchronous menu conditions. */
   static linkIndex = new Map();
+  /** How many pending characters wait in this world (for the directory button). */
+  static pendingHere = 0;
   static _timers = new Map();
   static _queue = Promise.resolve();
 
@@ -45,20 +47,27 @@ export class CrossEngine {
 
   /** Rebuild linkIndex from the links pack. */
   static async refreshIndex() {
+    const previousPending = this.pendingHere;
     this.linkIndex = new Map();
+    this.pendingHere = 0;
     if (!this.available()) return;
-    for (const record of await LinkStore.all()) {
+    const records = await LinkStore.all();
+    this.pendingHere = game.user.isGM ? pendingEntries(records, game.system.id).length : 0;
+    for (const record of records) {
       for (const side of ['home', 'away']) {
         const omniId = record.sides?.[side]?.omniId;
         // Only this world's system's side: the pack is shared by every system.
         if (omniId && record.sides[side].system === game.system.id) this.linkIndex.set(omniId, { pairId: record.pairId, side, status: record.status });
       }
     }
+    // The directory's pending-characters button follows the count.
+    if (previousPending !== this.pendingHere) ui.actors?.render();
   }
 
   static async init() {
     if (!this.available()) return;
     await this.refreshIndex();
+    if (this.pendingHere) ui.actors?.render();
     await this.publishStale().catch(err => console.error('Omnipresence | refreshing published state failed', err));
     registerItemMenu(game.system.id, {
       name: game.i18n.localize('OMNIPRESENCE.cross.swap.menu'),
@@ -256,20 +265,21 @@ export class CrossEngine {
     return (await LinkStore.all()).filter(r => r.status === 'pending' && r.sides?.away?.system === game.system.id);
   }
 
-  /** At login: offer the first waiting character. Not awaited by the caller. */
+  /** At login: one list of every character waiting here. Not awaited by the caller. */
   static async offerPending() {
-    if (!SyncRegistry.isPusher()) return;
-    const [record] = await this.pendingForThisSystem();
-    if (!record) return;
-    const { CreateScreen } = await import('./create-screen.js');
-    const name = record.sides.home.snapshot?.name ?? '';
-    const yes = await foundry.applications.api.DialogV2.confirm({
-      window: { title: game.i18n.localize('OMNIPRESENCE.cross.create.offerTitle') },
-      content: `<p>${game.i18n.format('OMNIPRESENCE.cross.create.offer', { name: safeText(name), system: safeText(record.sides.home.system) })}</p>`,
-      yes: { label: game.i18n.localize('OMNIPRESENCE.cross.create.offerYes') },
-      no: { label: game.i18n.localize('OMNIPRESENCE.cross.create.offerNo') }
-    });
-    if (yes) new CreateScreen({ record }).render(true);
+    if (!SyncRegistry.isPusher() || !this.pendingHere) return;
+    const { PendingScreen } = await import('./pending-screen.js');
+    new PendingScreen().render(true);
+  }
+
+  /** GM-confirmed by the caller: drop a pending record. The home character stays as it is. */
+  static async declinePending(pairId) {
+    if (!game.user.isGM) throw new Error('Only a GM can decline a linked character.');
+    const record = await LinkStore.get(pairId);
+    if (!record || record.status !== 'pending') return false;
+    await this._enqueue(() => LinkStore.remove(pairId));
+    await this.refreshIndex();
+    return true;
   }
 
   /** The user whose name matches the home character's owner, if this world has one. */

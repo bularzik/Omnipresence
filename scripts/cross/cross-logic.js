@@ -370,3 +370,19 @@ export function snapshotChanged(current, stored) {
   if (!current || !stored) return true;
   return JSON.stringify(canonical(current)) !== JSON.stringify(canonical(stored));
 }
+
+/**
+ * The pending records a world running `systemId` can offer: pending, aimed at
+ * this system, and with enough data to show. One unusable record never hides
+ * the others.
+ */
+export function pendingEntries(records, systemId) {
+  const out = [];
+  for (const r of records ?? []) {
+    if (!r || r.status !== 'pending' || r.sides?.away?.system !== systemId) continue;
+    const name = r.sides?.home?.snapshot?.name;
+    if (typeof name !== 'string' || !name || typeof r.sides.home.system !== 'string') continue;
+    out.push({ pairId: r.pairId, name, fromSystem: r.sides.home.system, level: r.plan?.level ?? null });
+  }
+  return out;
+}

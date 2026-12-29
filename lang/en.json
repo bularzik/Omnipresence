@@ -155,10 +155,6 @@
   "OMNIPRESENCE.cross.link.confirm": "Link",
   "OMNIPRESENCE.cross.link.done": "{name} is ready to cross. Open a world running {system} as a GM to create the analogue.",
   "OMNIPRESENCE.cross.create.title": "Create linked character",
-  "OMNIPRESENCE.cross.create.offerTitle": "Omnipresence — Linked character waiting",
-  "OMNIPRESENCE.cross.create.offer": "{name} (from {system}) is waiting to be created in this world.",
-  "OMNIPRESENCE.cross.create.offerYes": "Create it",
-  "OMNIPRESENCE.cross.create.offerNo": "Later",
   "OMNIPRESENCE.cross.create.intro": "Confirm the choices for {name}, linked from {system}. The player finishes the rest in this system's own level-up.",
   "OMNIPRESENCE.cross.create.class": "Class",
   "OMNIPRESENCE.cross.create.subclass": "Subclass",
@@ -214,5 +210,15 @@
   "OMNIPRESENCE.cross.crossing.levelLine": "{from} gained {gain} ({was} → {now}).",
   "OMNIPRESENCE.cross.crossing.levelAlso": "{to} also gained {destGain} since the last crossing.",
   "OMNIPRESENCE.cross.crossing.sideHome": "Home",
-  "OMNIPRESENCE.cross.crossing.sideAway": "Away"
+  "OMNIPRESENCE.cross.crossing.sideAway": "Away",
+  "OMNIPRESENCE.cross.pending.title": "Linked characters waiting",
+  "OMNIPRESENCE.cross.pending.intro": "These characters were linked from another world and are waiting to be created here.",
+  "OMNIPRESENCE.cross.pending.level": "level",
+  "OMNIPRESENCE.cross.pending.create": "Create",
+  "OMNIPRESENCE.cross.pending.decline": "Decline",
+  "OMNIPRESENCE.cross.pending.later": "Later",
+  "OMNIPRESENCE.cross.pending.none": "Nothing is waiting.",
+  "OMNIPRESENCE.cross.pending.declineTitle": "Decline linked character",
+  "OMNIPRESENCE.cross.pending.declineBody": "Remove the pending link for {name}? The character in the other world stays as it is, unlinked.",
+  "OMNIPRESENCE.cross.pending.button": "Linked characters waiting"
 }
