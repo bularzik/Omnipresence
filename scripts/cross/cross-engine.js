@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { buildLinkPlan, createPairRecord, completeLink, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { buildLinkPlan, createPairRecord, completeLink, safeText, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -235,7 +235,7 @@ export class CrossEngine {
     const name = record.sides.home.snapshot?.name ?? '';
     const yes = await foundry.applications.api.DialogV2.confirm({
       window: { title: game.i18n.localize('OMNIPRESENCE.cross.create.offerTitle') },
-      content: `<p>${game.i18n.format('OMNIPRESENCE.cross.create.offer', { name, system: record.sides.home.system })}</p>`,
+      content: `<p>${game.i18n.format('OMNIPRESENCE.cross.create.offer', { name: safeText(name), system: safeText(record.sides.home.system) })}</p>`,
       yes: { label: game.i18n.localize('OMNIPRESENCE.cross.create.offerYes') },
       no: { label: game.i18n.localize('OMNIPRESENCE.cross.create.offerNo') }
     });

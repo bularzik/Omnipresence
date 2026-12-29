@@ -9,6 +9,7 @@
  * subclass: dnd5e hands that out through the class's own level-up.
  */
 import { toGp, fromGp } from './dnd5e.js';
+import { safeText } from '../cross-logic.js';
 
 const STAND_IN_TYPES = { weapon: 'weapon', armor: 'equipment', consumable: 'consumable', loot: 'loot' };
 
@@ -92,7 +93,7 @@ export default {
     if (!owed) return;
     const whisper = game.users.filter(u => actor.testUserPermission(u, 'OWNER')).map(u => u.id);
     await ChatMessage.create({
-      content: game.i18n.format('OMNIPRESENCE.cross.owedChat', { name: actor.name, count: owed }),
+      content: game.i18n.format('OMNIPRESENCE.cross.owedChat', { name: safeText(actor.name), count: owed }),
       whisper
     });
   },

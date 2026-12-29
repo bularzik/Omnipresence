@@ -1,5 +1,6 @@
 import { CrossEngine } from './cross-engine.js';
 import { getPairRules } from './pair-rules.js';
+import { safeText } from './cross-logic.js';
 import { getApplier } from './systems/apply-index.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -95,10 +96,10 @@ export class CreateScreen extends HandlebarsApplicationMixin(ApplicationV2) {
     if (needed.some(k => !picks.uuids[k])) return;
     try {
       const actor = await CrossEngine.createAway(this.record, picks);
-      if (actor) ui.notifications.info(game.i18n.format('OMNIPRESENCE.cross.create.done', { name: actor.name }));
+      if (actor) ui.notifications.info(game.i18n.format('OMNIPRESENCE.cross.create.done', { name: safeText(actor.name) }));
     } catch (err) {
       console.error('Omnipresence | creating the linked character failed', err);
-      ui.notifications.error(err.message);
+      ui.notifications.error(safeText(err.message));
       return;
     }
     this.close();

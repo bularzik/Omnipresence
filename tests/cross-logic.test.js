@@ -485,3 +485,27 @@ test('sideInSystem: an id match counts only in the side\'s own system', () => {
   assert.equal(sideInSystem(r, 'a', 'pf2e'), null);
   assert.equal(sideInSystem(r, null, 'dnd5e'), null);
 });
+
+// ---------------------------------------------------------------- untrusted text
+import { safeText } from '../scripts/cross/cross-logic.js';
+
+test('safeText: markup is escaped', () => {
+  assert.equal(safeText('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
+  assert.equal(safeText(`a & "b" 'c'`), 'a &amp; &quot;b&quot; &#39;c&#39;');
+});
+
+test('safeText: Foundry enrichers are shown literally', () => {
+  const roll = safeText('[[/r 1d20]]');
+  assert.equal(roll.includes('['), false);
+  assert.equal(roll.includes(']'), false);
+  const link = safeText('@UUID[Actor.abc]{x}');
+  assert.equal(link.includes('@'), false);
+  assert.equal(link.includes('['), false);
+  assert.equal(link, '&#64;UUID&#91;Actor.abc&#93;{x}');
+});
+
+test('safeText: null, undefined and non-strings', () => {
+  assert.equal(safeText(null), '');
+  assert.equal(safeText(undefined), '');
+  assert.equal(safeText(42), '42');
+});

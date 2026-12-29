@@ -300,3 +300,20 @@ export function decideLinkStart({ carriedId, boundToActor, existingRecord }) {
   if (existingRecord) return 'refuse';
   return boundToActor ? 'proceed' : 'authorize';
 }
+
+// ---------------------------------------------------------------- untrusted text
+
+const ENTITIES = {
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  '[': '&#91;', ']': '&#93;', '@': '&#64;'
+};
+
+/**
+ * Text that came from a player-editable name (actors, items, worlds,
+ * progression) or from another world, made safe to put into HTML or enriched
+ * content: markup is escaped and Foundry's enricher syntax ([[/r ...]],
+ * @UUID[...]) is encoded so it shows literally instead of running.
+ */
+export function safeText(value) {
+  return String(value ?? '').replace(/[&<>"'[\]@]/g, c => ENTITIES[c]);
+}

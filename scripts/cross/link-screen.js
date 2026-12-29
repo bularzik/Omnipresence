@@ -1,7 +1,7 @@
 import { CrossEngine } from './cross-engine.js';
 import { extractSnapshot } from './systems/index.js';
 import { getPairRules, destinationsFor } from './pair-rules.js';
-import { buildLinkPlan } from './cross-logic.js';
+import { buildLinkPlan, safeText } from './cross-logic.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -71,11 +71,11 @@ export class LinkScreen extends HandlebarsApplicationMixin(ApplicationV2) {
       await CrossEngine.startLink(this.actor, { awaySystem: this.awaySystem, excludedItemIds, scores });
     } catch (err) {
       console.error('Omnipresence | link failed', err);
-      ui.notifications.error(err.message);
+      ui.notifications.error(safeText(err.message));
       return;
     }
     ui.notifications.info(game.i18n.format('OMNIPRESENCE.cross.link.done', {
-      name: this.actor.name, system: this.awaySystem
+      name: safeText(this.actor.name), system: safeText(this.awaySystem)
     }));
     this.close();
   }
