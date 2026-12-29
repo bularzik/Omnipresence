@@ -5,6 +5,7 @@ import { FolderSync } from './folder-sync.js';
 import { LinkDialog } from './link-dialog.js';
 import { CrossEngine } from './cross/cross-engine.js';
 import { LinkScreen } from './cross/link-screen.js';
+import { CrossingScreen } from './cross/crossing-screen.js';
 
 /**
  * Resolve the actor document id from a context-menu target that may be a
@@ -114,6 +115,16 @@ export function registerContextMenu(entryOptions) {
       callback: (li) => {
         const actor = game.actors.get(getDocumentId(li));
         if (actor) new LinkScreen({ actor }).render(true);
+      }
+    }),
+    // Bring the other system's approved changes across (GM only, linked characters).
+    menuEntry({
+      name: 'OMNIPRESENCE.contextMenu.crossBring',
+      icon: '<i class="fas fa-code-merge"></i>',
+      condition: (li) => CrossEngine.canCross(game.actors.get(getDocumentId(li))),
+      callback: (li) => {
+        const actor = game.actors.get(getDocumentId(li));
+        if (actor) new CrossingScreen({ actor }).render(true);
       }
     })
   );

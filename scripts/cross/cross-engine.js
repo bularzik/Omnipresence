@@ -1,11 +1,12 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { buildLinkPlan, createPairRecord, completeLink, safeText, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
 import { SyncEngine } from '../sync-engine.js';
+import { deriveConflictState } from '../sync-logic.js';
 
 const PUBLISH_DEBOUNCE_MS = 2000;
 
@@ -310,5 +311,151 @@ export class CrossEngine {
       changed = true;
     }
     if (changed) await game.settings.set('omnipresence', this.OVERRIDES_SETTING, overrides);
+  }
+
+  // ---------------------------------------------------------------- crossings
+
+  static _other(side) {
+    return side === 'home' ? 'away' : 'home';
+  }
+
+  /** True when the actor is enrolled in same-system sync and in a sync conflict. */
+  static async _inSyncConflict(actor) {
+    if (!SyncRegistry.isEnrolled(actor)) return false;
+    const syncedAt = actor.getFlag('omnipresence', 'syncedAt');
+    const comp = await SyncEngine._getCompendiumActor(actor.getFlag('omnipresence', 'id'));
+    return deriveConflictState({
+      localSyncedAt: syncedAt,
+      compSyncedAt: comp?.getFlag('omnipresence', 'syncedAt') ?? null,
+      localModifiedAt: actor.getFlag('omnipresence', 'localModifiedAt') ?? syncedAt,
+      compAvailable: !!SyncEngine._getPack()
+    });
+  }
+
+  /**
+   * Everything the crossing screen needs for `actor`, the destination. `from`
+   * is the side that is not this actor.
+   */
+  static async prepareCrossing(actor) {
+    const found = await this.recordFor(actor);
+    if (!found || found.record.status !== 'linked') return { record: found?.record ?? null, from: null, rows: [], stale: true, blocked: false };
+    const { record, side } = found;
+    const from = this._other(side);
+    if (await this._inSyncConflict(actor)) return { record, from, rows: [], stale: false, blocked: true };
+    const rules = getPairRules(record.sides.home.system, record.sides.away.system);
+    const destSnapshot = extractSnapshot(game.system.id, actor.toObject());
+    const { rows, stale } = buildCrossingRows({ record, from, destSnapshot, rules });
+    return { record, from, rows, stale, blocked: false };
+  }
+
+  /**
+   * Apply the ticked rows and dismiss the dismissed ones, then advance the
+   * baseline for exactly those rows. A failure part-way still saves the
+   * record for the rows already written, so nothing is applied twice.
+   * ticked/dismissed: row ids. values: { rowId: number }. createAs: { rowId: item uuid }.
+   */
+  static async applyCrossing(actor, { ticked = [], values = {}, createAs = {}, dismissed = [], complete = false } = {}) {
+    if (!game.user.isGM) throw new Error('Only a GM can bring changes across.');
+    const found = await this.recordFor(actor);
+    if (!found || found.record.status !== 'linked') throw new Error('This character is not linked.');
+    const { record, side: to } = found;
+    const from = this._other(to);
+    if (await this._inSyncConflict(actor)) throw new Error('Resolve the sync conflict first.');
+    const rules = getPairRules(record.sides.home.system, record.sides.away.system);
+    const { rows } = buildCrossingRows({ record, from, destSnapshot: extractSnapshot(game.system.id, actor.toObject()), rules });
+    const byId = new Map(rows.map(r => [r.id, r]));
+    const applier = getApplier(game.system.id);
+    const source = record.sides[from].snapshot;
+    const fromSystem = record.sides[from].system;
+    const date = new Date().toLocaleDateString();
+    const esc = safeText;
+    const num = (id, fallback) => (Number.isFinite(Number(values[id])) && values[id] !== '' && values[id] != null ? Number(values[id]) : fallback);
+
+    const applied = [];
+    const skipped = [];
+    const skippedIds = [];
+    let failure = null;
+    let credited = record.sides[to].creditedLevel ?? 0;
+
+    for (const id of ticked) {
+      const row = byId.get(id);
+      if (!row) continue;
+      try {
+        switch (row.kind) {
+          case 'level': {
+            const levels = Math.max(0, Math.round(num(id, row.suggested)));
+            if (levels > 0) await applier.grantLevels(actor, credited + levels);
+            credited += levels;
+            applied.push({ rowId: id, value: levels });
+            break;
+          }
+          case 'note':
+            await applier.addNote(actor, `<strong>[${esc(date)}] From ${esc(fromSystem)}:</strong> ${esc(row.label)} (${esc(row.detail)})`);
+            applied.push({ rowId: id, value: 1 });
+            break;
+          case 'itemGained': {
+            const item = (source.items ?? []).find(i => i.id === row.sourceItemId);
+            if (!item) { skipped.push(row.label); skippedIds.push(id); break; }
+            const quantity = Math.max(0, Math.round(num(id, row.suggested)));
+            const created = await applier.createStandIn(actor, { ...item, quantity }, {
+              pairId: record.pairId, counterpartId: item.id, asUuid: createAs[id] || undefined
+            });
+            applied.push({ rowId: id, value: quantity, destItemId: created.id });
+            break;
+          }
+          case 'itemQuantity': {
+            const quantity = Math.max(0, Math.round(num(id, row.suggested)));
+            if (await applier.setQuantity(actor, row.destItemId, quantity)) applied.push({ rowId: id, value: quantity });
+            else { skipped.push(row.label); skippedIds.push(id); }
+            break;
+          }
+          case 'itemLost':
+            if (await applier.removeItem(actor, row.destItemId)) applied.push({ rowId: id, value: 0 });
+            else { skipped.push(row.label); skippedIds.push(id); }
+            break;
+          case 'currency': {
+            const gp = num(id, row.suggested);
+            await applier.adjustCurrency(actor, gp);
+            applied.push({ rowId: id, value: gp });
+            break;
+          }
+          default:
+            break;
+        }
+      } catch (err) {
+        failure = err;
+        break;
+      }
+    }
+
+    const destSnapshotAfter = extractSnapshot(game.system.id, actor.toObject());
+    const dismissIds = [...new Set([...(dismissed ?? []), ...skippedIds])].filter(id => byId.has(id) && !applied.some(a => a.rowId === id));
+    await this._enqueue(async () => {
+      // Re-read inside the serialized section: a publish may have landed meanwhile.
+      const latest = (await LinkStore.get(record.pairId)) ?? record;
+      const next = applyCrossingToRecord({
+        record: latest, from, rows, applied, dismissed: dismissIds, destSnapshotAfter,
+        complete: complete && !failure, now: new Date().toISOString()
+      });
+      await LinkStore.save(next);
+    });
+    await this.publish(actor);
+    if (skipped.length) {
+      ui.notifications.warn(game.i18n.format('OMNIPRESENCE.cross.crossing.skipped', { items: skipped.map(safeText).join(', ') }));
+    }
+    if (failure) throw failure;
+    return { appliedCount: applied.length, skipped };
+  }
+
+  /** Real destination items of a kind for the "Create as" select. */
+  static async realItemOptions(kind) {
+    const applier = getApplier(game.system.id);
+    return applier.listRealItems ? applier.listRealItems(kind) : [];
+  }
+
+  static canCross(actor) {
+    if (!game.user.isGM || !this.available()) return false;
+    const entry = this.linkIndex.get(actor?.getFlag('omnipresence', 'id'));
+    return entry?.status === 'linked';
   }
 }

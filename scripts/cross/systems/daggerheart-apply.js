@@ -56,6 +56,13 @@ export default {
     };
   },
 
+  /** Real destination items of a kind, for "Create as". */
+  async listRealItems(kind) {
+    const packId = { weapon: 'daggerheart.weapons', armor: 'daggerheart.armors', consumable: 'daggerheart.consumables', loot: 'daggerheart.loot' }[kind];
+    if (!packId) return [];
+    return (await index(packId, STAND_IN_TYPES[kind])).map(({ uuid, name }) => ({ uuid, name }));
+  },
+
   /** `picks.uuids` = { class, subclass, origin, background }. Stand-ins come from the home snapshot minus exclusions. */
   async createCharacter({ record, picks, owner }) {
     const home = record.sides.home.snapshot;

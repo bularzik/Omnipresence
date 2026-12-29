@@ -57,6 +57,17 @@ export default {
     };
   },
 
+  /** Real destination items of a kind, for "Create as". */
+  async listRealItems(kind) {
+    const type = STAND_IN_TYPES[kind];
+    if (!type) return [];
+    const armor = new Set(['light', 'medium', 'heavy', 'shield']);
+    const items = await indexByType(type, ['system.type.value']);
+    return items
+      .filter(i => type !== 'equipment' || armor.has(i.system?.type?.value))
+      .map(i => ({ uuid: i.uuid, name: i.name }));
+  },
+
   async createCharacter({ record, picks, owner }) {
     const home = record.sides.home.snapshot;
     const excluded = new Set(record.plan.excludedItemIds ?? []);

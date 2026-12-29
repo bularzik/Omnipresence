@@ -1,0 +1,123 @@
+import { CrossEngine } from './cross-engine.js';
+import { safeText } from './cross-logic.js';
+import { OmnipresenceDashboard } from '../gm-dashboard.js';
+
+const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+
+const TAGS = { itemGained: 'gained', itemQuantity: 'changed', itemLost: 'lost', currency: 'currency', level: 'level', note: 'note' };
+
+/** GM review of what changed on the other side; applies only what is ticked. */
+export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
+  static DEFAULT_OPTIONS = {
+    classes: ['omnipresence', 'omnipresence-cross'],
+    window: { title: 'OMNIPRESENCE.cross.crossing.title', resizable: true },
+    position: { width: 600, height: 'auto' },
+    actions: {
+      apply: this._onApply,
+      applyComplete: this._onApplyComplete,
+      cancel: this._onCancel,
+      dismiss: this._onDismiss,
+      openDashboard: this._onOpenDashboard
+    }
+  };
+
+  static PARTS = {
+    main: { template: 'modules/omnipresence/templates/cross-crossing.hbs' }
+  };
+
+  constructor({ actor, ...options } = {}) {
+    super({ ...options, id: `omnipresence-cross-crossing-${actor.id}` });
+    this.actor = actor;
+    this.prep = null;
+    this.realItems = {};
+  }
+
+  async _preFirstRender(context, options) {
+    await super._preFirstRender?.(context, options);
+    const load = foundry.applications.handlebars?.loadTemplates ?? globalThis.loadTemplates;
+    await load(['modules/omnipresence/templates/partials/cross-rows.hbs']);
+  }
+
+  async _prepareContext() {
+    this.prep = await CrossEngine.prepareCrossing(this.actor);
+    const { record, from, rows, stale, blocked } = this.prep;
+    const other = record && from ? record.sides[from] : null;
+    const tr = key => game.i18n.localize(`OMNIPRESENCE.cross.crossing.${key}`);
+    const decorate = async row => {
+      const out = {
+        ...row,
+        tag: row.bothSides ? tr('tagBoth') : tr(`tag.${TAGS[row.kind]}`),
+        editable: row.kind === 'level' || row.kind === 'currency' || row.kind === 'itemQuantity',
+        isGained: row.kind === 'itemGained'
+      };
+      if (out.isGained) {
+        const kind = (other.snapshot.items ?? []).find(i => i.id === row.sourceItemId)?.kind;
+        this.realItems[kind] ??= await CrossEngine.realItemOptions(kind);
+        out.realItems = this.realItems[kind];
+      }
+      return out;
+    };
+    const decorated = await Promise.all(rows.map(decorate));
+    const group = name => decorated.filter(r => r.group === name);
+    return {
+      blocked, stale,
+      linked: !!record && record.status === 'linked',
+      otherWorld: other?.worldTitle ?? '',
+      otherSystem: other?.system ?? '',
+      progression: group('progression'),
+      owed: group('owed'),
+      items: group('items'),
+      count: decorated.filter(r => r.ticked).length
+    };
+  }
+
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    this.element.addEventListener('change', () => this._refreshCount());
+  }
+
+  _refreshCount() {
+    const n = this.element.querySelectorAll('input[data-tick]:checked').length;
+    const label = this.element.querySelector('[data-action="apply"] .count');
+    if (label) label.textContent = String(n);
+  }
+
+  _collect() {
+    const el = this.element;
+    const ticked = [...el.querySelectorAll('input[data-tick]:checked')].map(i => i.dataset.tick);
+    const values = {};
+    for (const i of el.querySelectorAll('input[data-value]')) values[i.dataset.value] = i.value;
+    const createAs = {};
+    for (const s of el.querySelectorAll('select[data-create-as]')) if (s.value) createAs[s.dataset.createAs] = s.value;
+    return { ticked, values, createAs };
+  }
+
+  async _apply(complete) {
+    try {
+      const { appliedCount } = await CrossEngine.applyCrossing(this.actor, { ...this._collect(), complete });
+      ui.notifications.info(game.i18n.format('OMNIPRESENCE.cross.crossing.applied', { count: appliedCount }));
+    } catch (err) {
+      console.error('Omnipresence | crossing failed', err);
+      ui.notifications.error(safeText(err.message));
+    }
+    this.close();
+  }
+
+  static _onApply() { return this._apply(false); }
+  static _onApplyComplete() { return this._apply(true); }
+  static _onCancel() { return this.close(); }
+
+  static async _onDismiss(_event, target) {
+    try {
+      await CrossEngine.applyCrossing(this.actor, { dismissed: [target.dataset.row] });
+    } catch (err) {
+      console.error('Omnipresence | dismiss failed', err);
+      ui.notifications.error(safeText(err.message));
+    }
+    this.render();
+  }
+
+  static _onOpenDashboard() {
+    new OmnipresenceDashboard().render(true);
+  }
+}
