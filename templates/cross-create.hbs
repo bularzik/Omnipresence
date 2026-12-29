@@ -1,0 +1,21 @@
+<section class="omnipresence-cross-create">
+  <p class="notes">{{localize "OMNIPRESENCE.cross.create.intro" name=name system=fromSystem}}</p>
+  <div class="form-group"><label>{{localize "OMNIPRESENCE.cross.create.class"}}</label>
+    <select data-pick="class"><option value="">{{localize "OMNIPRESENCE.cross.link.pickOne"}}</option>
+      {{#each classes}}<option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>{{/each}}</select></div>
+  <div class="form-group"><label>{{localize "OMNIPRESENCE.cross.create.subclass"}}</label>
+    <select data-pick="subclass"><option value="">{{localize "OMNIPRESENCE.cross.link.pickOne"}}</option>
+      {{#each subclasses}}<option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>{{/each}}</select></div>
+  <div class="form-group"><label>{{localize "OMNIPRESENCE.cross.create.origin"}}</label>
+    <select data-pick="origin"><option value="">{{localize "OMNIPRESENCE.cross.link.pickOne"}}</option>
+      {{#each origins}}<option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>{{/each}}</select></div>
+  <div class="form-group"><label>{{localize "OMNIPRESENCE.cross.create.background"}}</label>
+    <select data-pick="background"><option value="">{{localize "OMNIPRESENCE.cross.link.pickOne"}}</option>
+      {{#each backgrounds}}<option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>{{/each}}</select></div>
+  <h3 class="omnipresence-section">{{localize "OMNIPRESENCE.cross.create.fixed"}}</h3>
+  <p class="omnipresence-cross-fixed">{{localize "OMNIPRESENCE.cross.create.levelLine" level=level items=itemCount}}</p>
+  <p class="notes">{{#each scores}}{{this.key}} {{this.value}}{{#unless @last}} · {{/unless}}{{/each}}</p>
+  <footer class="form-footer">
+    <button type="button" data-action="create" {{#unless ready}}disabled{{/unless}}><i class="fas fa-user-plus"></i> {{localize "OMNIPRESENCE.cross.create.confirm"}}</button>
+  </footer>
+</section>

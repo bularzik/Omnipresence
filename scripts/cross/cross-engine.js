@@ -1,7 +1,8 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { buildLinkPlan, createPairRecord, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { buildLinkPlan, createPairRecord, completeLink, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { getApplier } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
 import { SyncEngine } from '../sync-engine.js';
@@ -156,7 +157,6 @@ export class CrossEngine {
     if (!this.available()) throw new Error('Cross-system links are not available here.');
     const rules = getPairRules(game.system.id, awaySystem);
     if (!rules) throw new Error(`No rules for ${game.system.id} and ${awaySystem}.`);
-    if (await this.recordFor(actor)) throw new Error(`${actor.name} is already linked.`);
 
     // A player can stamp any sync id on an actor they own, so an id the actor
     // already carried is never bound directly (spec: no player-written flag may
@@ -207,5 +207,99 @@ export class CrossEngine {
     });
     await this.refreshIndex();
     return record;
+  }
+
+  // ---------------------------------------------------------------- away creation
+
+  /** Pending records whose away side is this world's system (GM only). */
+  static async pendingForThisSystem() {
+    if (!game.user.isGM || !this.available()) return [];
+    return (await LinkStore.all()).filter(r => r.status === 'pending' && r.sides?.away?.system === game.system.id);
+  }
+
+  /** At login: offer the first waiting character. Not awaited by the caller. */
+  static async offerPending() {
+    if (!SyncRegistry.isPusher()) return;
+    const [record] = await this.pendingForThisSystem();
+    if (!record) return;
+    const { CreateScreen } = await import('./create-screen.js');
+    const name = record.sides.home.snapshot?.name ?? '';
+    const yes = await foundry.applications.api.DialogV2.confirm({
+      window: { title: game.i18n.localize('OMNIPRESENCE.cross.create.offerTitle') },
+      content: `<p>${game.i18n.format('OMNIPRESENCE.cross.create.offer', { name, system: record.sides.home.system })}</p>`,
+      yes: { label: game.i18n.localize('OMNIPRESENCE.cross.create.offerYes') },
+      no: { label: game.i18n.localize('OMNIPRESENCE.cross.create.offerNo') }
+    });
+    if (yes) new CreateScreen({ record }).render(true);
+  }
+
+  /** The user whose name matches the home character's owner, if this world has one. */
+  static _ownerFor(record) {
+    const name = record.sides.home.ownerName;
+    return name ? (game.users.find(u => !u.isGM && u.name === name) ?? null) : null;
+  }
+
+  /**
+   * Create the away character here from the confirmed picks and complete the
+   * link. `picks` = { className, subclassName, origin, background, uuids }.
+   * Returns null (with a notice) when another world claimed the record first.
+   */
+  static async createAway(record, picks) {
+    if (!game.user.isGM) throw new Error('Only a GM can create the linked character.');
+    const fresh = await LinkStore.get(record.pairId);
+    if (!fresh || fresh.status !== 'pending') {
+      ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.claimed'));
+      return null;
+    }
+    const applier = getApplier(game.system.id);
+    const actor = await applier.createCharacter({ record: fresh, picks, owner: this._ownerFor(fresh) });
+
+    const awayOmniId = foundry.utils.randomID(16);
+    await actor.update({ 'flags.omnipresence.id': awayOmniId }, { omnipresenceInternal: true });
+    await Bindings.bind(actor);
+
+    const itemMap = actor.items
+      .filter(i => i.getFlag('omnipresence', 'cross')?.pairId === fresh.pairId)
+      .map(i => ({ home: i.getFlag('omnipresence', 'cross').counterpartId, away: i.id }));
+    const awaySnapshot = extractSnapshot(game.system.id, actor.toObject());
+    const done = completeLink(fresh, {
+      awayOmniId, worldId: game.world.id, worldTitle: game.world.title,
+      awaySnapshot, itemMap, picks, now: new Date().toISOString()
+    });
+    done.sides.away.ownerName = SyncRegistry.resolveOwnerName(actor);
+    const saved = await this._enqueue(async () => {
+      // Serialized: re-read the record and the actor's id before writing.
+      const latest = await LinkStore.get(fresh.pairId);
+      if (!latest || latest.status !== 'pending' || actor.getFlag('omnipresence', 'id') !== awayOmniId || !Bindings.isBoundTo(actor)) return false;
+      await LinkStore.save(done);
+      return true;
+    });
+    if (!saved) {
+      // Claimed elsewhere while we were creating: remove the character this call just made.
+      await actor.delete();
+      ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.claimed'));
+      return null;
+    }
+    await this._rememberOverrides(fresh, picks);
+    await this.refreshIndex();
+    return actor;
+  }
+
+  /** Any pick that differs from the table's suggestion is saved for this world. */
+  static async _rememberOverrides(record, picks) {
+    const home = record.sides.home;
+    const rules = getPairRules(home.system, record.sides.away.system);
+    const overrides = foundry.utils.deepClone(this.overrides());
+    const suggested = rules.suggestPicks(home.snapshot.primary, home.system, overrides);
+    const norm = v => String(v ?? '').trim().toLowerCase();
+    let changed = false;
+    for (const field of ['className', 'origin', 'background']) {
+      const source = home.snapshot.primary?.[field];
+      if (!source || !picks[field] || norm(picks[field]) === norm(suggested[field])) continue;
+      overrides[field] ??= {};
+      overrides[field][norm(source)] = picks[field];
+      changed = true;
+    }
+    if (changed) await game.settings.set('omnipresence', this.OVERRIDES_SETTING, overrides);
   }
 }

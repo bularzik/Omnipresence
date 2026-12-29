@@ -90,6 +90,9 @@ Hooks.once('ready', async () => {
     await runLoginReconcile();
   }
 
+  // A linked character waiting to be created in this world (not awaited: it is a prompt).
+  CrossEngine.offerPending().catch(err => console.error('Omnipresence | pending link offer failed', err));
+
   // Phase 2 of login link rewriting: every enrolled doc now exists locally
   // (imports above are done), so canonical omnipresence ids that could not
   // resolve at pull time — targets imported after the linking doc, or in an
