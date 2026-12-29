@@ -1,0 +1,130 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { extractSnapshot, isCrossSupported, getSystem } from '../scripts/cross/systems/index.js';
+
+const dnd5e = getSystem('dnd5e');
+const daggerheart = getSystem('daggerheart');
+
+function item(type, name, system = {}, extra = {}) {
+  return { _id: `id-${name}`, type, name, img: `${name}.png`, system, ...extra };
+}
+
+function dnd5eActor({ classes = [], subclasses = [], race = null, background = null, currency = {}, items = [], abilities, bio } = {}) {
+  const ab = abilities ?? { str: 10, dex: 12, con: 14, int: 16, wis: 8, cha: 13 };
+  return {
+    name: 'Tess', img: 'tess.png', type: 'character',
+    system: {
+      abilities: Object.fromEntries(Object.entries(ab).map(([k, v]) => [k, { value: v }])),
+      attributes: { hp: { value: 5, max: 20 } },
+      details: { biography: { value: bio ?? '<p>bio</p>' } },
+      currency: { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0, ...currency }
+    },
+    items: [
+      ...classes.map(([name, levels]) => item('class', name, { levels, identifier: name.toLowerCase() })),
+      ...subclasses.map(([name, classIdentifier]) => item('subclass', name, { classIdentifier })),
+      ...(race ? [item('race', race)] : []),
+      ...(background ? [item('background', background)] : []),
+      ...items
+    ]
+  };
+}
+
+function dhActor({ level = 1, gold = {}, items = [], experiences = {}, traits } = {}) {
+  const t = traits ?? { agility: 1, strength: 0, finesse: 1, instinct: 0, presence: -1, knowledge: 2 };
+  return {
+    name: 'Tess', img: 'tess.png', type: 'character',
+    system: {
+      levelData: { level: { current: level, changed: level } },
+      traits: Object.fromEntries(Object.entries(t).map(([k, v]) => [k, { value: v }])),
+      biography: { background: '<p>bg</p>' },
+      gold: { coins: 0, handfuls: 0, bags: 0, chests: 0, ...gold },
+      experiences,
+      resources: { hope: { value: 2 }, stress: { value: 1 } }
+    },
+    items
+  };
+}
+
+test('dnd5e: multiclass level is the sum and primary is the larger class', () => {
+  const s = extractSnapshot('dnd5e', dnd5eActor({ classes: [['Wizard', 3], ['Fighter', 2]] }));
+  assert.equal(s.level, 5);
+  assert.equal(s.primary.className, 'Wizard');
+});
+
+test('dnd5e: subclass follows the primary class; origin and background', () => {
+  const s = extractSnapshot('dnd5e', dnd5eActor({
+    classes: [['Wizard', 3], ['Fighter', 2]],
+    subclasses: [['Champion', 'fighter'], ['Evoker', 'wizard']],
+    race: 'Elf', background: 'Sage'
+  }));
+  assert.equal(s.primary.subclassName, 'Evoker');
+  assert.equal(s.primary.origin, 'Elf');
+  assert.equal(s.primary.background, 'Sage');
+  assert.equal(s.scores.int, 16);
+  assert.equal(s.biography, '<p>bio</p>');
+});
+
+test('dnd5e: item kinds, currency, and no momentary state', () => {
+  const s = extractSnapshot('dnd5e', dnd5eActor({ currency: { pp: 1, gp: 20, sp: 5 },
+    items: [item('weapon', 'Dagger'), item('equipment', 'Plate', { type: { value: 'heavy' } }),
+            item('equipment', 'Cloak', { type: { value: 'clothing' } }), item('consumable', 'Potion', { quantity: 3 })] }));
+  assert.deepEqual(s.items.map(i => i.kind), ['weapon', 'armor', 'loot', 'consumable']);
+  assert.equal(s.items[3].quantity, 3);
+  assert.equal(s.items[0].quantity, 1);
+  assert.equal(s.currencyGp, 30.5);
+  assert.equal(JSON.stringify(s).includes('"hp"'), false);
+});
+
+test('dnd5e: quantity 0 stays 0, spells and feats are progression, not items', () => {
+  const s = extractSnapshot('dnd5e', dnd5eActor({
+    items: [item('loot', 'Rope', { quantity: 0 }), item('spell', 'Fire Bolt'), item('feat', 'Alert'), item('tool', "Thieves' Tools")] }));
+  assert.deepEqual(s.items.map(i => [i.name, i.quantity, i.kind]), [['Rope', 0, 'loot'], ["Thieves' Tools", 1, 'loot']]);
+  assert.deepEqual(s.progression.map(p => [p.kind, p.name]), [['spell', 'Fire Bolt'], ['feature', 'Alert']]);
+});
+
+test('dnd5e: a bare actor yields neutral defaults, never a throw', () => {
+  const s = extractSnapshot('dnd5e', { name: 'x', system: {}, items: [] });
+  assert.equal(s.level, 0);
+  assert.equal(s.primary.className, null);
+  assert.equal(s.currencyGp, 0);
+  assert.deepEqual(s.items, []);
+});
+
+test('daggerheart: level, traits, gold, unquantifiable weapon is quantity 1', () => {
+  const s = extractSnapshot('daggerheart', dhActor({ level: 3, gold: { handfuls: 2, bags: 1 },
+    items: [{ _id: 'w1', type: 'weapon', name: 'Shortstaff', system: {} }] }));
+  assert.equal(s.level, 3);
+  assert.equal(s.currencyGp, 1200);
+  assert.equal(s.items[0].quantity, 1);
+  assert.equal(s.scores.knowledge, 2);
+  assert.equal(JSON.stringify(s).includes('hope'), false);
+});
+
+test('daggerheart: class, subclass, ancestry, community; multiclass items are skipped', () => {
+  const s = extractSnapshot('daggerheart', dhActor({ items: [
+    item('class', 'Wizard', {}), item('class', 'Rogue', { isMulticlass: true }),
+    item('subclass', 'School of Knowledge', {}), item('subclass', 'Nightwalker', { isMulticlass: true }),
+    item('ancestry', 'Elf'), item('community', 'Loreborne')] }));
+  assert.deepEqual(s.primary, { className: 'Wizard', subclassName: 'School of Knowledge', origin: 'Elf', background: 'Loreborne' });
+});
+
+test('daggerheart: experiences and domain cards are progression; quantity from system', () => {
+  const s = extractSnapshot('daggerheart', dhActor({
+    experiences: { e1: { name: 'Sailor', value: 2 } },
+    items: [item('domainCard', 'Rune Ward'), item('consumable', 'Elixir', { quantity: 4, description: 'd' })] }));
+  assert.deepEqual(s.progression.map(p => [p.id, p.kind, p.name]), [['id-Rune Ward', 'domainCard', 'Rune Ward'], ['e1', 'experience', 'Sailor']]);
+  assert.equal(s.items[0].quantity, 4);
+  assert.equal(s.items[0].description, 'd');
+});
+
+test('currency round-trips', () => {
+  assert.deepEqual(daggerheart.fromGp(1250), { handfuls: 3, bags: 1, chests: 0 });
+  assert.deepEqual(dnd5e.fromGp(199.6), { gp: 200 });
+  assert.equal(daggerheart.toGp({ system: { gold: { handfuls: 3, bags: 1 } } }), 1300);
+});
+
+test('unsupported system', () => {
+  assert.equal(isCrossSupported('pf2e'), false);
+  assert.equal(isCrossSupported('dnd5e'), true);
+  assert.throws(() => extractSnapshot('pf2e', {}));
+});
