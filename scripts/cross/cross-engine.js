@@ -60,6 +60,15 @@ export class CrossEngine {
     await this.refreshIndex();
   }
 
+  /**
+   * The one rule for "this actor still holds this sync id": the live flag is
+   * the id we vetted AND the id is bound to this very document. Every check
+   * that follows an await goes through here so the rule cannot drift.
+   */
+  static _isOurs(actor, omniId) {
+    return !!omniId && actor?.getFlag('omnipresence', 'id') === omniId && Bindings.isBoundTo(actor);
+  }
+
   /** The record and side for a local actor, trusting the record plus the binding. */
   static async recordFor(actor) {
     if (!this.available()) return null;
@@ -69,7 +78,7 @@ export class CrossEngine {
     if (!record) return null;
     const side = sideInSystem(record, omniId, game.system.id);
     if (!side) return null;
-    if (!Bindings.isBoundTo(actor)) return null;
+    if (!this._isOurs(actor, omniId)) return null;
     return { record, side };
   }
 
@@ -77,7 +86,7 @@ export class CrossEngine {
   static localActorFor(record, side) {
     const omniId = record?.sides?.[side]?.omniId;
     if (!omniId || record.sides[side].system !== game.system.id) return null;
-    return game.actors.find(a => a.getFlag('omnipresence', 'id') === omniId && Bindings.isBoundTo(a)) ?? null;
+    return game.actors.find(a => this._isOurs(a, omniId)) ?? null;
   }
 
   /** Serialize pack read-modify-writes so parallel publishes never drop each other. */
@@ -142,7 +151,7 @@ export class CrossEngine {
 
   /** The actor must still carry `omniId` and have it bound to it, or the link is refused. */
   static _assertStillOurs(actor, omniId) {
-    if (actor.getFlag('omnipresence', 'id') !== omniId || !Bindings.isBoundTo(actor)) {
+    if (!this._isOurs(actor, omniId)) {
       throw new Error(game.i18n.format('OMNIPRESENCE.cross.link.refused', { name: actor.name }));
     }
   }
@@ -270,7 +279,7 @@ export class CrossEngine {
     const saved = await this._enqueue(async () => {
       // Serialized: re-read the record and the actor's id before writing.
       const latest = await LinkStore.get(fresh.pairId);
-      if (!latest || latest.status !== 'pending' || actor.getFlag('omnipresence', 'id') !== awayOmniId || !Bindings.isBoundTo(actor)) return false;
+      if (!latest || latest.status !== 'pending' || !this._isOurs(actor, awayOmniId)) return false;
       await LinkStore.save(done);
       return true;
     });

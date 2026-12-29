@@ -3,9 +3,11 @@
   <div class="form-group"><label>{{localize "OMNIPRESENCE.cross.create.class"}}</label>
     <select data-pick="class"><option value="">{{localize "OMNIPRESENCE.cross.link.pickOne"}}</option>
       {{#each classes}}<option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>{{/each}}</select></div>
+  {{#if usesSubclass}}
   <div class="form-group"><label>{{localize "OMNIPRESENCE.cross.create.subclass"}}</label>
     <select data-pick="subclass"><option value="">{{localize "OMNIPRESENCE.cross.link.pickOne"}}</option>
       {{#each subclasses}}<option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>{{/each}}</select></div>
+  {{/if}}
   <div class="form-group"><label>{{localize "OMNIPRESENCE.cross.create.origin"}}</label>
     <select data-pick="origin"><option value="">{{localize "OMNIPRESENCE.cross.link.pickOne"}}</option>
       {{#each origins}}<option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>{{/each}}</select></div>

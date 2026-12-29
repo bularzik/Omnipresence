@@ -1,7 +1,8 @@
 // Foundry-coupled appliers, one per supported system. Adding a system = one file here.
+import dnd5e from './dnd5e-apply.js';
 import daggerheart from './daggerheart-apply.js';
 
-const APPLIERS = { daggerheart };
+const APPLIERS = { dnd5e, daggerheart };
 
 export function getApplier(systemId) {
   const a = APPLIERS[systemId];

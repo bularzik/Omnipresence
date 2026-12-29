@@ -42,6 +42,7 @@ async function docData(uuid) {
 
 export default {
   system: 'daggerheart',
+  usesSubclass: true,
 
   async listPickOptions() {
     const classes = await index(...PACKS.classes);
