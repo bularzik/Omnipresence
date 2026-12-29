@@ -318,3 +318,13 @@ export function safeText(value) {
     .replace(/[[@]/g, c => `${c}\u2060`)
     .replace(/[&<>"']/g, c => ENTITIES[c]);
 }
+
+/**
+ * The pending level a Daggerheart-style sheet should hold after owed levels
+ * are credited: the larger of what is already pending and the credit, and
+ * only when it is above the current level. null = nothing to write.
+ */
+export function nextPendingLevel({ current, changed, credited }) {
+  const target = Math.max(Number(changed) || 0, Number(credited) || 0);
+  return target > (Number(current) || 0) ? target : null;
+}

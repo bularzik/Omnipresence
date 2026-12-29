@@ -15,6 +15,7 @@
  *   So owed levels are recorded there and `current` is left alone.
  */
 import { toGp, fromGp } from './daggerheart.js';
+import { nextPendingLevel } from '../cross-logic.js';
 
 const PACKS = {
   classes: ['daggerheart.classes', 'class'],
@@ -122,9 +123,9 @@ export default {
   },
 
   async grantLevels(actor, creditedLevel) {
-    if (creditedLevel > actor.system.levelData.level.current) {
-      await actor.update({ 'system.levelData.level.changed': creditedLevel });
-    }
+    const { current, changed } = actor.system.levelData.level;
+    const target = nextPendingLevel({ current, changed, credited: creditedLevel });
+    if (target !== null && target !== changed) await actor.update({ 'system.levelData.level.changed': target });
   },
 
   async addNote(actor, text) {

@@ -513,3 +513,13 @@ test('safeText: null, undefined and non-strings', () => {
   assert.equal(safeText(undefined), '');
   assert.equal(safeText(42), '42');
 });
+
+// ---------------------------------------------------------------- final-review fixes
+import { nextPendingLevel } from '../scripts/cross/cross-logic.js';
+
+test('nextPendingLevel never lowers a pending level-up', () => {
+  assert.equal(nextPendingLevel({ current: 3, changed: 5, credited: 4 }), 5);
+  assert.equal(nextPendingLevel({ current: 3, changed: 3, credited: 5 }), 5);
+  assert.equal(nextPendingLevel({ current: 3, changed: 3, credited: 3 }), null);
+  assert.equal(nextPendingLevel({ current: 4, changed: 4, credited: 2 }), null);
+});
