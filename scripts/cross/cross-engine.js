@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, awayCreationOutcome, buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -19,6 +19,8 @@ export class CrossEngine {
 
   /** omniId -> { pairId, side, status } for this world's actors, kept for synchronous menu conditions. */
   static linkIndex = new Map();
+  /** pairId -> pair record, read once per index refresh so sheet renders never read the pack. */
+  static recordCache = new Map();
   /** How many pending characters wait in this world (for the directory button). */
   static pendingHere = 0;
   static _timers = new Map();
@@ -48,20 +50,37 @@ export class CrossEngine {
   /** Rebuild linkIndex from the links pack. */
   static async refreshIndex() {
     const previousPending = this.pendingHere;
-    this.linkIndex = new Map();
+    const nextIndex = new Map();
+    const nextCache = new Map();
     this.pendingHere = 0;
-    if (!this.available()) return;
+    if (!this.available()) { this.linkIndex = nextIndex; this.recordCache = nextCache; return; }
     const records = await LinkStore.all();
     this.pendingHere = game.user.isGM ? pendingEntries(records, game.system.id).length : 0;
     for (const record of records) {
       for (const side of ['home', 'away']) {
         const omniId = record.sides?.[side]?.omniId;
         // Only this world's system's side: the pack is shared by every system.
-        if (omniId && record.sides[side].system === game.system.id) this.linkIndex.set(omniId, { pairId: record.pairId, side, status: record.status });
+        if (omniId && record.sides[side].system === game.system.id) {
+          nextIndex.set(omniId, { pairId: record.pairId, side, status: record.status });
+          nextCache.set(record.pairId, record);
+        }
       }
     }
+    this.linkIndex = nextIndex;
+    this.recordCache = nextCache;
     // The directory's pending-characters button follows the count.
     if (previousPending !== this.pendingHere) ui.actors?.render();
+    Hooks.callAll('omnipresence.crossIndexRefreshed');
+  }
+
+  static _indexTimer = null;
+
+  /** A links-pack document changed (here or on another client): refresh the index shortly. */
+  static scheduleIndexRefresh() {
+    clearTimeout(this._indexTimer);
+    this._indexTimer = setTimeout(() => {
+      this.refreshIndex().catch(err => console.error('Omnipresence | refreshing the link index failed', err));
+    }, 300);
   }
 
   static async init() {
@@ -69,6 +88,11 @@ export class CrossEngine {
     await this.refreshIndex();
     if (this.pendingHere) ui.actors?.render();
     await this.publishStale().catch(err => console.error('Omnipresence | refreshing published state failed', err));
+    // Other clients' links, publishes and unlinks keep this client's index (and
+    // so its badges and menu entries) current without a reload.
+    for (const hook of ['createJournalEntry', 'updateJournalEntry', 'deleteJournalEntry']) {
+      Hooks.on(hook, doc => { if (doc.pack === LinkStore.PACK_ID) this.scheduleIndexRefresh(); });
+    }
     registerItemMenu(game.system.id, {
       name: game.i18n.localize('OMNIPRESENCE.cross.swap.menu'),
       icon: '<i class="fas fa-right-left"></i>',
@@ -106,6 +130,22 @@ export class CrossEngine {
       }
     }
     return n;
+  }
+
+  /**
+   * The record and side for a local actor from the cached index, with no pack
+   * read. Same authorization as recordFor: the id must be this system's side
+   * of the pair and still bound to this very actor.
+   */
+  static cachedRecordFor(actor) {
+    if (!this.available()) return null;
+    const omniId = actor?.getFlag('omnipresence', 'id');
+    const entry = omniId ? this.linkIndex.get(omniId) : null;
+    if (!entry) return null;
+    const record = this.recordCache.get(entry.pairId);
+    const side = record ? sideInSystem(record, omniId, game.system.id) : null;
+    if (!side || !this._isOurs(actor, omniId)) return null;
+    return { record, side };
   }
 
   /** The record and side for a local actor, trusting the record plus the binding. */

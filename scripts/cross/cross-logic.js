@@ -400,6 +400,22 @@ export function initialSubclass({ remembered, subclasses, className }) {
 }
 
 /**
+ * What a linked sheet's badge says, as { key, data } parts for the caller to
+ * localize: pending, or linked + where the story is + owed level-ups.
+ */
+export function badgeParts({ record, side, currentLevel }) {
+  const other = record.sides[side === 'home' ? 'away' : 'home'];
+  if (record.status === 'pending') return [{ key: 'pending', data: { system: other.system } }];
+  const parts = [
+    { key: 'linked', data: { system: other.system, world: other.worldTitle ?? '?' } },
+    record.storyAt === side ? { key: 'storyHere', data: {} } : { key: 'storyThere', data: { system: other.system } }
+  ];
+  const owed = owedLevels(record, side, currentLevel);
+  if (owed > 0) parts.push({ key: 'owed', data: { count: owed } });
+  return parts;
+}
+
+/**
  * After createAway's record save: keep the character when the save resolved,
  * or when it threw but a re-read shows the record linked to this very
  * character (the write landed). Otherwise it is discarded. Never discard a

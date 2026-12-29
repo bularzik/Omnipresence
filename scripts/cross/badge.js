@@ -1,5 +1,5 @@
 import { CrossEngine } from './cross-engine.js';
-import { owedLevels } from './cross-logic.js';
+import { badgeParts } from './cross-logic.js';
 import { extractSnapshot } from './systems/index.js';
 
 /**
@@ -29,32 +29,31 @@ export function registerCrossBadge() {
   Hooks.on('renderApplicationV2', (app, element) => {
     const actor = app.document ?? app.actor;
     if (actor?.documentName !== 'Actor') return;
-    if (!CrossEngine.available() || !actor.getFlag('omnipresence', 'id')) return;
-    addBadge(actor, element).catch(err => console.error('Omnipresence | badge failed', err));
+    updateBadge(actor, element);
+  });
+  // Another client linked, published or unlinked: bring the open sheets' badges up to date.
+  Hooks.on('omnipresence.crossIndexRefreshed', () => {
+    for (const app of foundry.applications.instances.values()) {
+      const actor = app.document ?? app.actor;
+      if (actor?.documentName === 'Actor' && app.element) updateBadge(actor, app.element);
+    }
   });
 }
 
-async function addBadge(actor, element) {
-  const found = await CrossEngine.recordFor(actor);
+/** Synchronous: served from the engine's cached index, never from the pack. */
+function updateBadge(actor, element) {
   element.querySelector('.omnipresence-badge')?.remove();
+  const found = CrossEngine.cachedRecordFor(actor);
   if (!found) return;
   const { record, side } = found;
-  const other = record.sides[side === 'home' ? 'away' : 'home'];
-  const tr = (key, data) => game.i18n.format(`OMNIPRESENCE.cross.badge.${key}`, data);
-
-  const parts = [];
-  if (record.status === 'pending') {
-    parts.push(tr('pending', { system: other.system }));
-  } else {
-    parts.push(tr('linked', { system: other.system, world: other.worldTitle ?? '?' }));
-    parts.push(record.storyAt === side ? tr('storyHere') : tr('storyThere', { system: other.system }));
-    const owed = owedLevels(record, side, extractSnapshot(game.system.id, actor.toObject()).level);
-    if (owed > 0) parts.push(tr('owed', { count: owed }));
-  }
+  const level = extractSnapshot(game.system.id, actor.toObject()).level;
+  const text = badgeParts({ record, side, currentLevel: level })
+    .map(p => game.i18n.format(`OMNIPRESENCE.cross.badge.${p.key}`, p.data))
+    .join(' · ');
 
   const badge = document.createElement('span');
   badge.className = 'omnipresence-badge';
-  badge.textContent = parts.join(' · ');
+  badge.textContent = text;
   const header = element.querySelector('.window-header');
   const title = header?.querySelector('.window-title');
   if (title) title.after(badge); else header?.append(badge);

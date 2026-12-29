@@ -661,6 +661,26 @@ test('initialSubclass: pick one unless this character has a remembered pick for 
   assert.equal(initialSubclass({ remembered: 'School Of War', subclasses, className: null }), null);
 });
 
+// ---------------------------------------------------------------- badge text
+import { badgeParts } from '../scripts/cross/cross-logic.js';
+
+test('badgeParts: pending, linked with the story here or there, and owed levels', () => {
+  const rec = (over = {}) => ({
+    status: 'linked', storyAt: 'home',
+    sides: { home: { system: 'dnd5e', worldTitle: 'World A', creditedLevel: 7 }, away: { system: 'daggerheart', worldTitle: 'Test DH', creditedLevel: 4 } },
+    ...over
+  });
+  assert.deepEqual(badgeParts({ record: rec({ status: 'pending' }), side: 'home', currentLevel: 5 }), [{ key: 'pending', data: { system: 'daggerheart' } }]);
+  assert.deepEqual(badgeParts({ record: rec(), side: 'away', currentLevel: 4 }), [
+    { key: 'linked', data: { system: 'dnd5e', world: 'World A' } },
+    { key: 'storyThere', data: { system: 'dnd5e' } }
+  ]);
+  const here = badgeParts({ record: rec(), side: 'home', currentLevel: 5 });
+  assert.deepEqual(here.map(p => p.key), ['linked', 'storyHere', 'owed']);
+  assert.deepEqual(here[2].data, { count: 2 });
+  assert.equal(badgeParts({ record: rec({ sides: { home: { system: 'dnd5e', creditedLevel: 3 }, away: { system: 'daggerheart' } } }), side: 'home', currentLevel: 5 })[0].data.world, '?');
+});
+
 // ---------------------------------------------------------------- keep or discard a created away character
 import { awayCreationOutcome } from '../scripts/cross/cross-logic.js';
 
