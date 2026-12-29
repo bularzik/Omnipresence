@@ -574,3 +574,29 @@ test('level row destGain is 0 when the destination did not gain or went down', (
   assert.equal(rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 5), rules }).rows, 'level').destGain, 0);
   assert.equal(rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 4), rules }).rows, 'level').destGain, 0);
 });
+
+// ---------------------------------------------------------------- screen state across re-renders
+import { mergeRowState } from '../scripts/cross/cross-logic.js';
+
+test('mergeRowState keeps the GM\'s choices for rows still present, defaults new ones, drops vanished ones', () => {
+  const rows = [
+    { id: 'level', ticked: true, suggested: 2 },
+    { id: 'gained:a', ticked: true, suggested: 1 },
+    { id: 'qty:b', ticked: false, suggested: 4 },
+    { id: 'lost:new', ticked: true, suggested: 0 }
+  ];
+  const previous = {
+    ticked: { level: true, 'gained:a': false, 'qty:b': true, 'currency': true },
+    values: { level: '3', 'qty:b': '', currency: '200' },
+    createAs: { 'gained:a': 'Compendium.x.y.Item.z', currency: 'ignored' }
+  };
+  const merged = mergeRowState(previous, rows);
+  assert.deepEqual(merged.ticked, { level: true, 'gained:a': false, 'qty:b': true, 'lost:new': true });
+  assert.equal(merged.values.level, '3');
+  assert.equal(merged.values['gained:a'], 1);          // default from the row
+  assert.equal(merged.values['lost:new'], 0);
+  assert.equal('currency' in merged.values, false);
+  assert.equal(merged.createAs['gained:a'], 'Compendium.x.y.Item.z');
+  assert.equal('currency' in merged.createAs, false);
+  assert.equal(mergeRowState(null, rows).ticked.level, true);
+});

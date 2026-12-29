@@ -338,3 +338,20 @@ export function nextPendingLevel({ current, changed, credited }) {
   const target = Math.max(Number(changed) || 0, Number(credited) || 0);
   return target > (Number(current) || 0) ? target : null;
 }
+
+/**
+ * Carry the crossing screen's per-row state (ticks, edited values, "create as"
+ * choices) across a re-render. Rows still present keep what the GM set, new
+ * rows get their defaults, rows that vanished are dropped.
+ */
+export function mergeRowState(previous, rows) {
+  const prev = previous ?? {};
+  const out = { ticked: {}, values: {}, createAs: {} };
+  for (const row of rows ?? []) {
+    out.ticked[row.id] = prev.ticked && row.id in prev.ticked ? !!prev.ticked[row.id] : !!row.ticked;
+    if (prev.values && row.id in prev.values) out.values[row.id] = prev.values[row.id];
+    else if (row.suggested !== null && row.suggested !== undefined) out.values[row.id] = row.suggested;
+    if (prev.createAs && row.id in prev.createAs) out.createAs[row.id] = prev.createAs[row.id];
+  }
+  return out;
+}
