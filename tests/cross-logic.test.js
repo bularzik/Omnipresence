@@ -471,3 +471,17 @@ test('decideLinkStart: a carried id already bound to this actor proceeds', () =>
 test('decideLinkStart: a carried id not bound to this actor must be authorized, never bound directly', () => {
   assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: false, existingRecord: false }), 'authorize');
 });
+
+// ---------------------------------------------------------------- system-scoped sides
+import { sideInSystem } from '../scripts/cross/cross-logic.js';
+
+test('sideInSystem: an id match counts only in the side\'s own system', () => {
+  const r = linked({ base: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) }, cur: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) } });
+  assert.equal(sideInSystem(r, 'h', 'dnd5e'), 'home');
+  assert.equal(sideInSystem(r, 'a', 'daggerheart'), 'away');
+  // A dnd5e actor carrying the Daggerheart side's id (or the reverse) is nothing.
+  assert.equal(sideInSystem(r, 'a', 'dnd5e'), null);
+  assert.equal(sideInSystem(r, 'h', 'daggerheart'), null);
+  assert.equal(sideInSystem(r, 'a', 'pf2e'), null);
+  assert.equal(sideInSystem(r, null, 'dnd5e'), null);
+});

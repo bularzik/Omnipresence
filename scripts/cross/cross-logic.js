@@ -67,6 +67,16 @@ export function sideOf(record, omniId) {
   return null;
 }
 
+/**
+ * The side of `record` that `omniId` is in a world running `systemId`: the id
+ * must match AND that side must belong to that system. The links pack is shared
+ * by every system, so an id match alone proves nothing.
+ */
+export function sideInSystem(record, omniId, systemId) {
+  const side = sideOf(record, omniId);
+  return side && record.sides[side].system === systemId ? side : null;
+}
+
 export function owedLevels(record, side, currentLevel) {
   return Math.max(0, (record?.sides?.[side]?.creditedLevel ?? 0) - (Number(currentLevel) || 0));
 }

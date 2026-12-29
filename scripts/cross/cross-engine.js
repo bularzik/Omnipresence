@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { buildLinkPlan, createPairRecord, sideOf, decideLinkStart } from './cross-logic.js';
+import { buildLinkPlan, createPairRecord, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
 import { SyncEngine } from '../sync-engine.js';
@@ -48,7 +48,8 @@ export class CrossEngine {
     for (const record of await LinkStore.all()) {
       for (const side of ['home', 'away']) {
         const omniId = record.sides?.[side]?.omniId;
-        if (omniId) this.linkIndex.set(omniId, { pairId: record.pairId, side, status: record.status });
+        // Only this world's system's side: the pack is shared by every system.
+        if (omniId && record.sides[side].system === game.system.id) this.linkIndex.set(omniId, { pairId: record.pairId, side, status: record.status });
       }
     }
   }
@@ -65,7 +66,7 @@ export class CrossEngine {
     if (!omniId) return null;
     const record = await LinkStore.findByOmniId(omniId);
     if (!record) return null;
-    const side = sideOf(record, omniId);
+    const side = sideInSystem(record, omniId, game.system.id);
     if (!side) return null;
     if (!Bindings.isBoundTo(actor)) return null;
     return { record, side };
@@ -74,7 +75,7 @@ export class CrossEngine {
   /** The local actor that is `side` of `record`, if it lives in this world. */
   static localActorFor(record, side) {
     const omniId = record?.sides?.[side]?.omniId;
-    if (!omniId) return null;
+    if (!omniId || record.sides[side].system !== game.system.id) return null;
     return game.actors.find(a => a.getFlag('omnipresence', 'id') === omniId && Bindings.isBoundTo(a)) ?? null;
   }
 
@@ -138,6 +139,13 @@ export class CrossEngine {
     return !(omniId && this.linkIndex.has(omniId));
   }
 
+  /** The actor must still carry `omniId` and have it bound to it, or the link is refused. */
+  static _assertStillOurs(actor, omniId) {
+    if (actor.getFlag('omnipresence', 'id') !== omniId || !Bindings.isBoundTo(actor)) {
+      throw new Error(game.i18n.format('OMNIPRESENCE.cross.link.refused', { name: actor.name }));
+    }
+  }
+
   /**
    * Link `actor` (the home side) to a new analogue in `awaySystem`. Writes a
    * pending pair record; the away character is created later, in a world
@@ -173,6 +181,10 @@ export class CrossEngine {
       await Bindings.bind(actor);   // an id generated just now: safe to bind directly
     }
 
+    // The authorization above awaited: re-check, from the live document, that
+    // the id is still the one we vetted and is bound to this actor.
+    this._assertStillOurs(actor, omniId);
+
     const snapshot = extractSnapshot(game.system.id, actor.toObject());
     const plan = buildLinkPlan({ snapshot, to: awaySystem, rules, overrides: this.overrides() });
     if (scores) plan.scores = scores;
@@ -185,7 +197,14 @@ export class CrossEngine {
       },
       awaySystem, plan, excludedItemIds
     });
-    await this._enqueue(() => LinkStore.save(record));
+    await this._enqueue(async () => {
+      // Inside the serialized section: two near-simultaneous links cannot both pass.
+      if (await LinkStore.findByOmniId(omniId)) {
+        throw new Error(game.i18n.format('OMNIPRESENCE.cross.link.refused', { name: actor.name }));
+      }
+      this._assertStillOurs(actor, omniId);
+      await LinkStore.save(record);
+    });
     await this.refreshIndex();
     return record;
   }
