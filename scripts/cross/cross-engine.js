@@ -360,7 +360,24 @@ export class CrossEngine {
    * record for the rows already written, so nothing is applied twice.
    * ticked/dismissed: row ids. values: { rowId: number }. createAs: { rowId: item uuid }.
    */
-  static async applyCrossing(actor, { ticked = [], values = {}, createAs = {}, dismissed = [], complete = false } = {}) {
+  static _applying = new Set();
+
+  /**
+   * One crossing per actor at a time: a second call while the first runs
+   * (a double-click on Apply or Dismiss) returns without writing anything,
+   * since both would build from the same baseline and apply twice.
+   */
+  static async applyCrossing(actor, options = {}) {
+    if (this._applying.has(actor.id)) return { appliedCount: 0, skipped: [], busy: true };
+    this._applying.add(actor.id);
+    try {
+      return await this._applyCrossing(actor, options);
+    } finally {
+      this._applying.delete(actor.id);
+    }
+  }
+
+  static async _applyCrossing(actor, { ticked = [], values = {}, createAs = {}, dismissed = [], complete = false } = {}) {
     if (!game.user.isGM) throw new Error('Only a GM can bring changes across.');
     const found = await this.recordFor(actor);
     if (!found || found.record.status !== 'linked') throw new Error('This character is not linked.');

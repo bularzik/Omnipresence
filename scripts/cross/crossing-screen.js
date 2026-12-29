@@ -102,7 +102,18 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
     return { ticked, values, createAs };
   }
 
+  /** Disable every button while a crossing is being written. */
+  _setBusy(busy) {
+    this.busy = busy;
+    for (const b of this.element?.querySelectorAll('button, a[data-action="dismiss"]') ?? []) {
+      b.disabled = busy;
+      b.classList.toggle('disabled', busy);
+    }
+  }
+
   async _apply(complete) {
+    if (this.busy) return;
+    this._setBusy(true);
     try {
       const { appliedCount } = await CrossEngine.applyCrossing(this.actor, { ...this._collect(), complete });
       ui.notifications.info(game.i18n.format('OMNIPRESENCE.cross.crossing.applied', { count: appliedCount }));
@@ -118,12 +129,15 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
   static _onCancel() { return this.close(); }
 
   static async _onDismiss(_event, target) {
+    if (this.busy) return;
+    this._setBusy(true);
     try {
       await CrossEngine.applyCrossing(this.actor, { dismissed: [target.dataset.row] });
     } catch (err) {
       console.error('Omnipresence | dismiss failed', err);
       ui.notifications.error(safeText(err.message));
     }
+    this.busy = false;
     this.render();
   }
 
