@@ -171,3 +171,5 @@
 .omnipresence-cross .omnipresence-cross-rows input[type="number"] { width: 5em; flex: none; }
 .omnipresence-cross .omnipresence-cross-rows select { width: 11em; flex: none; }
 .omnipresence-cross .omnipresence-cross-tag { font-size: 0.8em; opacity: 0.8; }
+.omnipresence-badge { font-size: 0.8em; padding: 0 0.6em; opacity: 0.85; white-space: nowrap; }
+.omnipresence-swap { margin-left: 0.4em; cursor: pointer; }

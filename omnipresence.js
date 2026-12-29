@@ -14,12 +14,14 @@ import { drainPendingMerges } from './scripts/link-actor.js';
 import { unlockPacks, hidePacksFromPlayers } from './scripts/pack-ownership.js';
 import { Bindings } from './scripts/bindings.js';
 import { CrossEngine } from './scripts/cross/cross-engine.js';
+import { registerCrossBadge } from './scripts/cross/badge.js';
 import { resolveOwningActor } from './scripts/sync-logic.js';
 
 Hooks.once('init', () => {
   SyncRegistry.register();
   Bindings.register();
   CrossEngine.registerSettings();
+  registerCrossBadge();
   MacroSync.registerSettings();
 
   game.settings.registerMenu('omnipresence', 'dashboard', {

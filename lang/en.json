@@ -196,5 +196,19 @@
   "OMNIPRESENCE.cross.crossing.tag.level": "levels",
   "OMNIPRESENCE.cross.crossing.tag.note": "note",
   "OMNIPRESENCE.cross.crossing.applied": "{count} changes applied.",
-  "OMNIPRESENCE.cross.crossing.skipped": "Skipped (the counterpart item is gone or cannot hold a quantity): {items}"
+  "OMNIPRESENCE.cross.crossing.skipped": "Skipped (the counterpart item is gone or cannot hold a quantity): {items}",
+  "OMNIPRESENCE.contextMenu.crossUnlink": "Unlink from other system",
+  "OMNIPRESENCE.cross.swap.menu": "Swap for a real item",
+  "OMNIPRESENCE.cross.swap.title": "Swap for a real item",
+  "OMNIPRESENCE.cross.swap.intro": "Replace the stand-in {name} with:",
+  "OMNIPRESENCE.cross.swap.confirm": "Swap",
+  "OMNIPRESENCE.cross.swap.none": "No matching items were found to swap in.",
+  "OMNIPRESENCE.cross.unlink.title": "Unlink from other system",
+  "OMNIPRESENCE.cross.unlink.body": "Both characters stay exactly as they are; only the link between them is removed.",
+  "OMNIPRESENCE.cross.unlink.done": "Unlinked.",
+  "OMNIPRESENCE.cross.badge.pending": "Waiting to be created in {system}",
+  "OMNIPRESENCE.cross.badge.linked": "Linked: {system} · {world}",
+  "OMNIPRESENCE.cross.badge.storyHere": "Story is here",
+  "OMNIPRESENCE.cross.badge.storyThere": "Story is in {system}",
+  "OMNIPRESENCE.cross.badge.owed": "{count} level-ups to take"
 }

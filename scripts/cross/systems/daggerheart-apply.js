@@ -40,6 +40,29 @@ async function docData(uuid) {
   return game.items.fromCompendium(doc);
 }
 
+/**
+ * Daggerheart 2.14.2 exposes no item context-menu hook (its sheets build their
+ * menus from static handlers), so a "swap" link is added to the rows of
+ * stand-in items when a sheet renders. `entry` is the engine's
+ * { name, icon, condition, callback }.
+ */
+export function registerItemMenu(entry) {
+  Hooks.on('renderApplicationV2', (app, element) => {
+    const actor = app.document ?? app.actor;
+    if (actor?.documentName !== 'Actor') return;
+    for (const row of element.querySelectorAll('[data-item-id]')) {
+      const item = actor.items.get(row.dataset.itemId);
+      if (!item || !entry.condition(item) || row.querySelector('.omnipresence-swap')) continue;
+      const a = document.createElement('a');
+      a.className = 'omnipresence-swap';
+      a.title = entry.name;
+      a.innerHTML = entry.icon;
+      a.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); entry.callback(item); });
+      row.appendChild(a);
+    }
+  });
+}
+
 export default {
   system: 'daggerheart',
   usesSubclass: true,

@@ -40,6 +40,21 @@ function classLevels(actor) {
   return actor.items.filter(i => i.type === 'class').reduce((n, c) => n + (Number(c.system?.levels) || 0), 0);
 }
 
+/**
+ * Item context menu on dnd5e sheets: the system calls `dnd5e.getItemContextOptions`
+ * with (item, options). `entry` is the engine's { name, icon, condition, callback }.
+ */
+export function registerItemMenu(entry) {
+  Hooks.on('dnd5e.getItemContextOptions', (item, options) => {
+    if (!entry.condition(item)) return;
+    options.push({
+      name: entry.name, label: entry.name, icon: entry.icon,
+      condition: () => true, visible: () => true,
+      callback: () => entry.callback(item), onClick: () => entry.callback(item)
+    });
+  });
+}
+
 export default {
   system: 'dnd5e',
   usesSubclass: false,

@@ -2,7 +2,7 @@ import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
 import { buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
-import { getApplier } from './systems/apply-index.js';
+import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
 import { SyncEngine } from '../sync-engine.js';
@@ -59,6 +59,12 @@ export class CrossEngine {
   static async init() {
     if (!this.available()) return;
     await this.refreshIndex();
+    registerItemMenu(game.system.id, {
+      name: game.i18n.localize('OMNIPRESENCE.cross.swap.menu'),
+      icon: '<i class="fas fa-right-left"></i>',
+      condition: item => this.canSwap(item),
+      callback: item => this.promptSwap(item)
+    });
   }
 
   /**
@@ -457,5 +463,96 @@ export class CrossEngine {
     if (!game.user.isGM || !this.available()) return false;
     const entry = this.linkIndex.get(actor?.getFlag('omnipresence', 'id'));
     return entry?.status === 'linked';
+  }
+
+  // ---------------------------------------------------------------- swap and unlink
+
+  static _kindOf(actor, itemId) {
+    return extractSnapshot(game.system.id, actor.toObject()).items.find(i => i.id === itemId)?.kind ?? null;
+  }
+
+  /** Item menu condition: a GM, a stand-in that belongs to a linked pair of its actor. */
+  static canSwap(item) {
+    if (!game.user.isGM || !this.available() || !item?.actor) return false;
+    const cross = item.getFlag('omnipresence', 'cross');
+    const entry = this.linkIndex.get(item.actor.getFlag('omnipresence', 'id'));
+    return !!cross && entry?.status === 'linked' && entry.pairId === cross.pairId;
+  }
+
+  /** Ask which real item should replace a stand-in, then swap. */
+  static async promptSwap(standIn) {
+    const actor = standIn.actor;
+    const kind = this._kindOf(actor, standIn.id);
+    const options = kind ? await this.realItemOptions(kind) : [];
+    if (!options.length) {
+      ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.swap.none'));
+      return null;
+    }
+    const select = `<select name="uuid">${options.map(o => `<option value="${safeText(o.uuid)}">${safeText(o.name)}</option>`).join('')}</select>`;
+    const uuid = await foundry.applications.api.DialogV2.prompt({
+      window: { title: game.i18n.localize('OMNIPRESENCE.cross.swap.title') },
+      content: `<p>${game.i18n.format('OMNIPRESENCE.cross.swap.intro', { name: safeText(standIn.name) })}</p>${select}`,
+      ok: { label: game.i18n.localize('OMNIPRESENCE.cross.swap.confirm'), callback: (_ev, button) => button.form.elements.uuid.value },
+      rejectClose: false
+    });
+    if (!uuid) return null;
+    try {
+      return await this.swapStandIn(actor, standIn, uuid);
+    } catch (err) {
+      console.error('Omnipresence | swap failed', err);
+      ui.notifications.error(safeText(err.message));
+      return null;
+    }
+  }
+
+  /**
+   * Replace `standIn` with a real item of this system. The new item carries
+   * the stand-in's tag and quantity; the pair record's item map and this
+   * side's baseline follow the new id, so "used" and "lost" stay exact.
+   */
+  static async swapStandIn(actor, standIn, replacementUuid) {
+    if (!game.user.isGM) throw new Error('Only a GM can swap items.');
+    const found = await this.recordFor(actor);
+    const cross = standIn.getFlag('omnipresence', 'cross');
+    if (!found || found.record.status !== 'linked' || cross?.pairId !== found.record.pairId) throw new Error('This item is not a stand-in of a linked pair.');
+    const { record, side } = found;
+    const oldId = standIn.id;
+    const kind = this._kindOf(actor, oldId) ?? 'loot';
+    const quantity = standIn.system?.quantity ?? 1;
+    const applier = getApplier(game.system.id);
+    const created = await applier.createStandIn(actor, { kind, quantity, name: standIn.name }, {
+      pairId: cross.pairId, counterpartId: cross.counterpartId, asUuid: replacementUuid
+    });
+    await standIn.delete();
+
+    const after = extractSnapshot(game.system.id, actor.toObject());
+    const newItem = after.items.find(i => i.id === created.id);
+    await this._enqueue(async () => {
+      const latest = (await LinkStore.get(record.pairId)) ?? record;
+      for (const e of latest.itemMap) if (e[side] === oldId) e[side] = created.id;
+      const items = latest.baseline?.[side]?.items;
+      if (items && newItem) {
+        const i = items.findIndex(x => x.id === oldId);
+        if (i !== -1) items[i] = { ...newItem, quantity: items[i].quantity };
+      }
+      await LinkStore.save(latest);
+    });
+    await this.publish(actor);
+    return created;
+  }
+
+  /** Actors directory condition for unlinking (GM, pending or linked). */
+  static canUnlink(actor) {
+    return game.user.isGM && this.available() && this.linkIndex.has(actor?.getFlag('omnipresence', 'id'));
+  }
+
+  /** Remove the pair record. Both actors and every stand-in tag stay as they are. */
+  static async unlink(actor) {
+    if (!game.user.isGM) throw new Error('Only a GM can unlink.');
+    const found = await this.recordFor(actor);
+    if (!found) return false;
+    await this._enqueue(() => LinkStore.remove(found.record.pairId));
+    await this.refreshIndex();
+    return true;
   }
 }
