@@ -153,5 +153,6 @@
   "OMNIPRESENCE.cross.link.excludeNote": "Tick an item to leave it out.",
   "OMNIPRESENCE.cross.link.notCarried": "Not carried: hit points, spell slots, hit dice, conditions.",
   "OMNIPRESENCE.cross.link.confirm": "Link",
-  "OMNIPRESENCE.cross.link.done": "{name} is ready to cross. Open a world running {system} as a GM to create the analogue."
+  "OMNIPRESENCE.cross.link.done": "{name} is ready to cross. Open a world running {system} as a GM to create the analogue.",
+  "OMNIPRESENCE.cross.link.refused": "{name} cannot be linked: its sync id is already used by another character. Nothing was written."
 }

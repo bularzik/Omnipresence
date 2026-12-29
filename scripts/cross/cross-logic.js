@@ -272,3 +272,21 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
   r.baselineAt = now;
   return r;
 }
+
+// ---------------------------------------------------------------- link start decision
+
+/**
+ * What startLink may do with an actor's sync id. A player can stamp any id on
+ * an actor they own, so an id the actor already carried is never bound
+ * directly:
+ *   'mint'      no id yet: generate one and bind it (the only direct bind)
+ *   'refuse'    a pair record already references this id (bound or not)
+ *   'proceed'   the id is already bound to this very actor
+ *   'authorize' the id is carried but not bound to this actor: the engine must
+ *               pass the existing push check, and refuse the link if it fails
+ */
+export function decideLinkStart({ carriedId, boundToActor, existingRecord }) {
+  if (!carriedId) return 'mint';
+  if (existingRecord) return 'refuse';
+  return boundToActor ? 'proceed' : 'authorize';
+}

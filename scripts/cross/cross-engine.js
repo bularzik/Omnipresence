@@ -1,9 +1,10 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { buildLinkPlan, createPairRecord, sideOf } from './cross-logic.js';
+import { buildLinkPlan, createPairRecord, sideOf, decideLinkStart } from './cross-logic.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
+import { SyncEngine } from '../sync-engine.js';
 
 const PUBLISH_DEBOUNCE_MS = 2000;
 
@@ -149,12 +150,28 @@ export class CrossEngine {
     if (!rules) throw new Error(`No rules for ${game.system.id} and ${awaySystem}.`);
     if (await this.recordFor(actor)) throw new Error(`${actor.name} is already linked.`);
 
-    let omniId = actor.getFlag('omnipresence', 'id');
-    if (!omniId) {
+    // A player can stamp any sync id on an actor they own, so an id the actor
+    // already carried is never bound directly (spec: no player-written flag may
+    // make a GM client write to another character).
+    let omniId = actor.getFlag('omnipresence', 'id') ?? null;
+    const decision = decideLinkStart({
+      carriedId: omniId,
+      boundToActor: !!omniId && Bindings.isBoundTo(actor),
+      existingRecord: !!omniId && !!(await LinkStore.findByOmniId(omniId))
+    });
+    const refuse = () => {
+      throw new Error(game.i18n.format('OMNIPRESENCE.cross.link.refused', { name: actor.name }));
+    };
+    if (decision === 'refuse') refuse();
+    if (decision === 'authorize') {
+      const copy = await SyncEngine._getCompendiumActor(omniId);
+      if (!(await Bindings.authorizePush(actor, !!copy))) refuse();
+    }
+    if (decision === 'mint') {
       omniId = foundry.utils.randomID(16);
       await actor.update({ 'flags.omnipresence.id': omniId }, { omnipresenceInternal: true });
+      await Bindings.bind(actor);   // an id generated just now: safe to bind directly
     }
-    await Bindings.bind(actor);
 
     const snapshot = extractSnapshot(game.system.id, actor.toObject());
     const plan = buildLinkPlan({ snapshot, to: awaySystem, rules, overrides: this.overrides() });

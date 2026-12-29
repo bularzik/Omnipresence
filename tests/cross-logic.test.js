@@ -450,3 +450,24 @@ test('applyCrossingToRecord does not mutate its input', () => {
   assert.deepEqual(record, before);
   assert.deepEqual(args, argsBefore);
 });
+
+// ---------------------------------------------------------------- link start decision
+import { decideLinkStart } from '../scripts/cross/cross-logic.js';
+
+test('decideLinkStart: a fresh actor gets a minted id, bound directly', () => {
+  assert.equal(decideLinkStart({ carriedId: null, boundToActor: false, existingRecord: false }), 'mint');
+  assert.equal(decideLinkStart({ carriedId: undefined, boundToActor: false, existingRecord: false }), 'mint');
+});
+
+test('decideLinkStart: a carried id that a pair record already references is refused, bound or not', () => {
+  assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: true, existingRecord: true }), 'refuse');
+  assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: false, existingRecord: true }), 'refuse');
+});
+
+test('decideLinkStart: a carried id already bound to this actor proceeds', () => {
+  assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: true, existingRecord: false }), 'proceed');
+});
+
+test('decideLinkStart: a carried id not bound to this actor must be authorized, never bound directly', () => {
+  assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: false, existingRecord: false }), 'authorize');
+});
