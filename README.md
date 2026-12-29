@@ -83,6 +83,20 @@ If the world already holds a synced copy of that character, it's deleted when yo
 
 Linking an actor that was **already synced** under its own id merges it: the extra shared copy is retired, and other worlds that hold it switch their copy over to the chosen character at their next login. A copy there with unsynced edits is taken out of sync for you to review rather than deleted.
 
+## Linked characters across systems
+
+On Foundry 14 or later, a GM can link a dnd5e character to an **analogue** in Daggerheart, or a Daggerheart character to one in dnd5e, in another world on the same server. The two characters are not equivalent and are not meant to be: the analogue is as close as can reasonably be reached, and what a character achieves in one system carries over to the other, under the GM's control. Nothing crosses by itself.
+
+- **Start.** In the home world, right-click a player character in the Actors Directory and choose **Link to another system…**. The screen shows the level and scores worked out by rule (editable), the suggested class, ancestry or species and community or background, and the items to carry (tick any to leave out).
+- **Create.** The next time a GM logs into a world running the other system, Omnipresence offers to create the character there, with the class, subclass, ancestry and community picked from that world's own content. Choices that differ from the built-in table are remembered for the world. Owed levels are left for the player to take through that system's own level-up.
+- **Bring changes across.** In either world, right-click the linked character and choose **Bring changes across…**. The screen lists what changed on the other side since the last crossing; only the rows the GM ticks are applied, and **Dismiss** drops a change for good.
+- **What crosses.** Progression only grows: levels (as owed level-ups), and new spells, domain cards and features (as a dated note). Items, weapons, armor, consumables, loot and currency are tracked both ways (gained, used, lost). A change made on both sides starts unticked.
+- **What never crosses.** Hit points, spell slots, hit dice, stress, hope, armor slots and conditions. Nothing is ever taken away from a level, a spell or a card.
+- **Stand-ins.** Items arrive as stand-ins tagged with their counterpart. **Swap for a real item** (item menu on dnd5e, a link on the Daggerheart sheet) replaces a stand-in with a real item of the destination system and keeps the link.
+- **Badge and unlinking.** A linked sheet shows which system and world its pair lives in, where the story is, and owed level-ups. Sheets are never locked. **Unlink from other system** removes only the link.
+
+Only a GM can link, cross, swap or unlink. This works on **Foundry 14 and later only** (Daggerheart needs 14.364+) and only for **dnd5e and Daggerheart**; on Foundry 13 it stays out of the way. Same-system sync is unchanged. The link records live in a hidden pack, so the console-read caveat under [What Omnipresence protects](#what-omnipresence-protects) applies to them as well.
+
 ## Settings Dashboard
 
 Open **Configure Settings → Module Settings → Manage Sync** to view and manage synced documents. Enrolled actors and journals appear in separate tables with the same controls.

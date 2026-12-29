@@ -10,7 +10,7 @@ npm test                              # run all unit tests (Node's built-in runn
 node --test tests/sync-logic.test.js  # run a single test file
 ```
 
-149 tests. Only the **pure** layers (`scripts/sync-logic.js`, `scripts/security-logic.js`) and the `module.json` pack declarations are unit-tested —
+255 tests. Only the **pure** layers (`scripts/sync-logic.js`, `scripts/security-logic.js`) and the `module.json` pack declarations are unit-tested —
 everything that touches Foundry globals (`game`, `Hooks`, `ui`, `ApplicationV2`)
 is not unit-testable and is covered by the Playwright suite below instead,
 plus manual verification for the onboarding dialog, which has no automated
@@ -25,11 +25,11 @@ npm run test:e2e                                    # full Playwright suite
 npx playwright test tests/e2e/allow-list.spec.js    # one spec
 ```
 
-63 tests across 19 spec files (`allow-list`, `bindings`, `delete-reimport`,
+64 tests across 20 spec files (`allow-list`, `bindings`, `delete-reimport`,
 `embedded-sync`, `folder-membership`, `folder-module-flags`, `folder-pending`,
 `folder-selection`, `folder-sync`, `hidden-packs`,
 `journal-sync`, `link-rewriting`, `macro-dangling`, `map-pins`,
-`pack-staleness`, `security`, `sync-followups`, `sync-followups-2`, `user-config`).
+`pack-staleness`, `cross-system`, `security`, `sync-followups`, `sync-followups-2`, `user-config`).
 
 `FOUNDRY_URL` overrides the server URL the e2e suite targets (default
 `http://localhost:30000`) — useful when a v13 test world runs on a
@@ -159,6 +159,22 @@ reports `"active":true`. Note this relaunch call only succeeds when no world
 is currently active — Foundry 403s `launchWorld` while a world is already
 running, so it's specific to this "no active world" scenario, not a general
 world-switch tool.
+
+### Cross-system specs and the Daggerheart world
+
+`cross-system.spec.js` is the one spec that needs two worlds. It needs the v14
+install, the Daggerheart system (2.14.2) and the `test-daggerheart` world
+(users Gamemaster / User A / User B, no passwords) alongside `world-a`. Only
+one world runs at a time, so the spec switches worlds itself with
+`switchWorld` in `helpers.js`: it logs in to the active world, calls
+`game.shutDown()`, loads `/setup` and POSTs `{ action: 'launchWorld', world }`
+(no admin password on the dev server), then waits on `/api/status`. It skips
+on Foundry 13 or when the Daggerheart system is missing, and puts the world that was
+active when it started back when it finishes. The module must be enabled in
+`test-daggerheart` (Game Settings, Manage Modules); the first login there
+shows the one-time "Sync in This World?" dialog. 
+Changing `module.json` (the links pack was added) needs a server restart on
+both installs.
 
 ## Local Foundry install (for manual verification)
 
