@@ -355,3 +355,18 @@ export function mergeRowState(previous, rows) {
   }
   return out;
 }
+
+function canonical(v) {
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.keys(v).filter(k => k !== 'publishedAt').sort().map(k => [k, canonical(v[k])]));
+  }
+  return v;
+}
+
+/** Whether `current` differs from the stored snapshot (key order and publishedAt ignored; a missing one counts as changed). */
+export function snapshotChanged(current, stored) {
+  if (!current && !stored) return false;
+  if (!current || !stored) return true;
+  return JSON.stringify(canonical(current)) !== JSON.stringify(canonical(stored));
+}

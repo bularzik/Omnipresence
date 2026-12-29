@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -59,6 +59,7 @@ export class CrossEngine {
   static async init() {
     if (!this.available()) return;
     await this.refreshIndex();
+    await this.publishStale().catch(err => console.error('Omnipresence | refreshing published state failed', err));
     registerItemMenu(game.system.id, {
       name: game.i18n.localize('OMNIPRESENCE.cross.swap.menu'),
       icon: '<i class="fas fa-right-left"></i>',
@@ -74,6 +75,28 @@ export class CrossEngine {
    */
   static _isOurs(actor, omniId) {
     return !!omniId && actor?.getFlag('omnipresence', 'id') === omniId && Bindings.isBoundTo(actor);
+  }
+
+  /**
+   * At ready on the active GM's client: publish every linked or pending local
+   * side whose current state differs from what is stored. Covers edits made
+   * while no GM was connected, edits inside the debounce window before a world
+   * switch, and same-system pulls.
+   */
+  static async publishStale() {
+    if (!SyncRegistry.isPusher()) return 0;
+    let n = 0;
+    for (const record of await LinkStore.all()) {
+      for (const side of ['home', 'away']) {
+        const actor = this.localActorFor(record, side);
+        if (!actor) continue;
+        const current = extractSnapshot(game.system.id, actor.toObject());
+        if (!snapshotChanged(current, record.sides[side].snapshot)) continue;
+        await this.publish(actor);
+        n += 1;
+      }
+    }
+    return n;
   }
 
   /** The record and side for a local actor, trusting the record plus the binding. */

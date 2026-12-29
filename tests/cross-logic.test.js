@@ -600,3 +600,25 @@ test('mergeRowState keeps the GM\'s choices for rows still present, defaults new
   assert.equal('currency' in merged.createAs, false);
   assert.equal(mergeRowState(null, rows).ticked.level, true);
 });
+
+// ---------------------------------------------------------------- stale published state
+import { snapshotChanged } from '../scripts/cross/cross-logic.js';
+
+test('snapshotChanged: equal snapshots are unchanged, key order and publishedAt do not matter', () => {
+  const a = snap('dnd5e', 5, { currencyGp: 10, items: [it('x', 'Dagger', 1, 'weapon')] });
+  const b = { items: [{ kind: 'weapon', quantity: 1, id: 'x', name: 'Dagger', img: null, description: '' }], currencyGp: 10, ...snap('dnd5e', 5), publishedAt: 'later' };
+  b.currencyGp = 10;
+  assert.equal(snapshotChanged(a, structuredClone(a)), false);
+  assert.equal(snapshotChanged(a, { ...structuredClone(a), publishedAt: 'x' }), false);
+  assert.equal(snapshotChanged({ ...a, publishedAt: 'x' }, a), false);
+});
+
+test('snapshotChanged: any real difference, or a missing stored snapshot, is a change', () => {
+  const a = snap('dnd5e', 5, { items: [it('x', 'Dagger', 1, 'weapon')] });
+  assert.equal(snapshotChanged(a, null), true);
+  assert.equal(snapshotChanged(null, a), true);
+  assert.equal(snapshotChanged(a, { ...a, level: 6 }), true);
+  assert.equal(snapshotChanged(a, { ...a, items: [it('x', 'Dagger', 2, 'weapon')] }), true);
+  assert.equal(snapshotChanged(a, { ...a, items: [] }), true);
+  assert.equal(snapshotChanged(null, null), false);
+});
