@@ -494,14 +494,18 @@ test('safeText: markup is escaped', () => {
   assert.equal(safeText(`a & "b" 'c'`), 'a &amp; &quot;b&quot; &#39;c&#39;');
 });
 
-test('safeText: Foundry enrichers are shown literally', () => {
-  const roll = safeText('[[/r 1d20]]');
-  assert.equal(roll.includes('['), false);
-  assert.equal(roll.includes(']'), false);
-  const link = safeText('@UUID[Actor.abc]{x}');
-  assert.equal(link.includes('@'), false);
-  assert.equal(link.includes('['), false);
-  assert.equal(link, '&#64;UUID&#91;Actor.abc&#93;{x}');
+test('safeText: enricher syntax cannot match even after HTML decoding', () => {
+  const WJ = '\u2060';
+  for (const raw of ['[[/r 1d20]]', '@UUID[Actor.abc]{x}', '@Embed[Actor.abc]', '@Compendium[a.b.c]{x}']) {
+    const out = safeText(raw);
+    for (const bad of ['[[', '@UUID[', '@Embed[', '@Compendium[']) {
+      assert.equal(out.includes(bad), false, `${raw} -> ${out} still contains ${bad}`);
+    }
+    // The text survives for the reader, only broken up by invisible joiners.
+    assert.equal(out.split(WJ).join(''), raw);
+  }
+  assert.equal(safeText('[[/r 1d20]]'), `[${WJ}[${WJ}/r 1d20]]`);
+  assert.equal(safeText('@UUID[x]'), `@${WJ}UUID[${WJ}x]`);
 });
 
 test('safeText: null, undefined and non-strings', () => {
