@@ -70,3 +70,118 @@ export function sideOf(record, omniId) {
 export function owedLevels(record, side, currentLevel) {
   return Math.max(0, (record?.sides?.[side]?.creditedLevel ?? 0) - (Number(currentLevel) || 0));
 }
+
+// ---------------------------------------------------------------- crossing rows
+
+const otherSide = side => (side === 'home' ? 'away' : 'home');
+const qtyOf = item => (item?.quantity ?? 1);
+const byId = (list, id) => (list ?? []).find(i => i.id === id) ?? null;
+
+/** The item map entry that has `id` on the `side` side, or null. */
+function entryFor(itemMap, side, id) {
+  return (itemMap ?? []).find(e => e[side] === id) ?? null;
+}
+
+/**
+ * Rows for a crossing from `from` to the other side. The destination is the
+ * other side; `destSnapshot` is its current state read live.
+ *
+ * `stale` means there is nothing to bring: the record is not linked, the source
+ * has no snapshot, or the source has not published since the baseline last
+ * advanced and no rows are left over. Rows the GM left unticked at an earlier
+ * crossing are kept even when the source has not published again.
+ */
+export function buildCrossingRows({ record, from, destSnapshot, rules }) {
+  const stale = { rows: [], stale: true };
+  const to = otherSide(from);
+  const source = record?.sides?.[from]?.snapshot;
+  if (record?.status !== 'linked' || !source || !record.baseline) return stale;
+
+  const bFrom = record.baseline[from];
+  const bTo = record.baseline[to];
+  const unpublished = !(record.sides[from].publishedAt > record.baselineAt);
+  const map = record.itemMap ?? [];
+  const rows = [];
+
+  // ---- level
+  const credited = record.sides[from].creditedLevel ?? 0;
+  if (source.level - credited > 0) {
+    const levels = Math.max(0, rules.convertLevel(source.level, record.sides[from].system) - (record.sides[to].creditedLevel ?? 0));
+    rows.push({
+      id: 'level', group: 'progression', kind: 'level',
+      label: String(source.level), detail: `${credited} → ${source.level}`,
+      ticked: true, bothSides: false, suggested: levels, sourceItemId: null, destItemId: null
+    });
+  }
+
+  // ---- progression with no counterpart (notes)
+  const known = new Set((bFrom.progression ?? []).map(p => p.id));
+  const owed = (bFrom.level ?? 0) < credited;
+  for (const p of source.progression ?? []) {
+    if (known.has(p.id)) continue;
+    rows.push({
+      id: `note:${p.id}`, group: owed ? 'owed' : 'progression', kind: 'note',
+      label: p.name, detail: p.kind, ticked: !owed, bothSides: false,
+      suggested: null, sourceItemId: null, destItemId: null
+    });
+  }
+
+  // ---- items
+  // "Changed on both sides": the counterpart was deleted by hand, or its
+  // quantity moved since the baseline.
+  const bothSidesFor = destId => {
+    const now = byId(destSnapshot?.items, destId);
+    if (!now) return true;
+    const was = byId(bTo?.items, destId);
+    return !!was && qtyOf(now) !== qtyOf(was);
+  };
+
+  for (const s of source.items ?? []) {
+    const entry = entryFor(map, from, s.id);
+    const inBaseline = byId(bFrom.items, s.id);
+    if (!inBaseline) {
+      if (entry) continue;   // mapped already (a stand-in from the other side) or dismissed
+      rows.push({
+        id: `gained:${s.id}`, group: 'items', kind: 'itemGained',
+        label: s.name, detail: `× ${qtyOf(s)}`, ticked: true, bothSides: false,
+        suggested: qtyOf(s), sourceItemId: s.id, destItemId: null
+      });
+      continue;
+    }
+    if (qtyOf(s) === qtyOf(inBaseline)) continue;
+    if (!entry || entry[to] == null) continue;   // dismissed or never paired
+    const destId = entry[to];
+    const destWas = byId(bTo?.items, destId) ?? byId(destSnapshot?.items, destId);
+    const suggested = Math.max(0, qtyOf(destWas) + (qtyOf(s) - qtyOf(inBaseline)));
+    const both = bothSidesFor(destId);
+    rows.push({
+      id: `qty:${s.id}`, group: 'items', kind: 'itemQuantity',
+      label: s.name, detail: `${qtyOf(inBaseline)} → ${qtyOf(s)}`, ticked: !both, bothSides: both,
+      suggested, sourceItemId: s.id, destItemId: destId
+    });
+  }
+  for (const b of bFrom.items ?? []) {
+    if (byId(source.items, b.id)) continue;
+    const entry = entryFor(map, from, b.id);
+    if (!entry || entry[to] == null) continue;
+    const both = bothSidesFor(entry[to]);
+    rows.push({
+      id: `lost:${b.id}`, group: 'items', kind: 'itemLost',
+      label: b.name, detail: '', ticked: !both, bothSides: both,
+      suggested: 0, sourceItemId: b.id, destItemId: entry[to]
+    });
+  }
+
+  // ---- currency
+  const delta = Math.round(((source.currencyGp ?? 0) - (bFrom.currencyGp ?? 0)) * 100) / 100;
+  if (delta !== 0) {
+    rows.push({
+      id: 'currency', group: 'items', kind: 'currency',
+      label: 'gp', detail: `${delta > 0 ? '+' : ''}${delta}`, ticked: true, bothSides: false,
+      suggested: delta, sourceItemId: null, destItemId: null
+    });
+  }
+
+  if (unpublished && rows.length === 0) return stale;
+  return { rows, stale: false };
+}
