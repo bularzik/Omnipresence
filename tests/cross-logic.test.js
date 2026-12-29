@@ -551,3 +551,26 @@ test('currency: a clamped change does not echo back (B)', () => {
   const back = buildCrossingRows({ record: next, from: 'away', destSnapshot: next.sides.home.snapshot, rules });
   assert.equal(back.rows.some(x => x.kind === 'currency'), false);
 });
+
+test('level row carries the destination gain since the baseline (both sides gained)', () => {
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) },
+    cur: { home: snap('dnd5e', 7), away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  const lvl = rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 7), rules }).rows, 'level');
+  assert.equal(lvl.destGain, 2);
+  assert.equal(lvl.suggested, 2);   // the suggestion is unchanged: the source's gain only
+  assert.equal(lvl.sourceLevel, 4);
+  assert.equal(lvl.creditedLevel, 3);
+});
+
+test('level row destGain is 0 when the destination did not gain or went down', () => {
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) },
+    cur: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  assert.equal(rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 5), rules }).rows, 'level').destGain, 0);
+  assert.equal(rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 4), rules }).rows, 'level').destGain, 0);
+});

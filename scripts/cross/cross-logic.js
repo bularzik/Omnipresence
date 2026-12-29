@@ -120,7 +120,10 @@ export function buildCrossingRows({ record, from, destSnapshot, rules }) {
     rows.push({
       id: 'level', group: 'progression', kind: 'level',
       label: String(source.level), detail: `${credited} → ${source.level}`,
-      ticked: true, bothSides: false, suggested: levels, sourceItemId: null, destItemId: null
+      ticked: true, bothSides: false, suggested: levels, sourceItemId: null, destItemId: null,
+      creditedLevel: credited, sourceLevel: source.level,
+      // Both sides gained: the destination's own gain since the baseline, shown beside the source's.
+      destGain: Math.max(0, (destSnapshot?.level ?? 0) - (bTo?.level ?? 0))
     });
   }
 

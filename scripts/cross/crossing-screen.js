@@ -50,6 +50,16 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
         editable: row.kind === 'level' || row.kind === 'currency' || row.kind === 'itemQuantity',
         isGained: row.kind === 'itemGained'
       };
+      if (row.kind === 'level') {
+        const side = key => game.i18n.localize(`OMNIPRESENCE.cross.crossing.side${key === 'home' ? 'Home' : 'Away'}`);
+        const to = from === 'home' ? 'away' : 'home';
+        out.levelText = game.i18n.format('OMNIPRESENCE.cross.crossing.levelLine', {
+          from: side(from), gain: row.sourceLevel - row.creditedLevel, was: row.creditedLevel, now: row.sourceLevel
+        });
+        if (row.destGain > 0) {
+          out.levelAlso = game.i18n.format('OMNIPRESENCE.cross.crossing.levelAlso', { to: side(to), destGain: row.destGain });
+        }
+      }
       if (out.isGained) {
         const kind = (other.snapshot.items ?? []).find(i => i.id === row.sourceItemId)?.kind;
         this.realItems[kind] ??= await CrossEngine.realItemOptions(kind);
