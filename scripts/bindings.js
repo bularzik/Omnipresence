@@ -109,6 +109,25 @@ export class Bindings {
     return run;
   }
 
+  /**
+   * GM only: drop the binding of an id the caller generated itself (a failed
+   * or claimed cross-system creation). Runs in the same serialized queue as
+   * every other binding write, so a bind queued around it is never lost.
+   * A no-op when the id is not bound.
+   */
+  static unbind(omniId) {
+    if (!game.user.isGM || !omniId) return Promise.resolve();
+    const run = this._writes.then(async () => {
+      delete this._pending[omniId];
+      const all = { ...(game.settings.get('omnipresence', this.SETTING) ?? {}) };
+      if (!(omniId in all)) return;
+      delete all[omniId];
+      await game.settings.set('omnipresence', this.SETTING, all);
+    });
+    this._writes = run.catch(err => console.error('Omnipresence | binding removal failed', err));
+    return run;
+  }
+
   /** Bind `doc` as the owner of its omni id here (a GM import, or a new enrollment's first push). */
   static bind(doc) {
     const omniId = doc.getFlag('omnipresence', 'id');

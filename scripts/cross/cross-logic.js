@@ -398,3 +398,15 @@ export function initialSubclass({ remembered, subclasses, className }) {
   const hit = (subclasses ?? []).find(s => s.className === className && norm(s.name) === norm(remembered));
   return hit ? hit.name : null;
 }
+
+/**
+ * After createAway's record save: keep the character when the save resolved,
+ * or when it threw but a re-read shows the record linked to this very
+ * character (the write landed). Otherwise it is discarded. Never discard a
+ * character a saved record points at.
+ */
+export function awayCreationOutcome({ saveResolved, record, omniId }) {
+  if (saveResolved) return 'keep';
+  if (omniId && record?.status === 'linked' && record.sides?.away?.omniId === omniId) return 'keep';
+  return 'discard';
+}

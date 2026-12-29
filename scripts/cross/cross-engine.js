@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, awayCreationOutcome, buildLinkPlan, createPairRecord, completeLink, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -322,28 +322,45 @@ export class CrossEngine {
         awaySnapshot, itemMap, picks, now: new Date().toISOString()
       });
       done.sides.away.ownerName = SyncRegistry.resolveOwnerName(actor);
-      const saved = await this._enqueue(async () => {
-        // Serialized: re-read the record and the actor's id before writing.
-        const latest = await LinkStore.get(fresh.pairId);
-        if (!latest || latest.status !== 'pending' || !this._isOurs(actor, awayOmniId)) return false;
-        await LinkStore.save(done);
-        return true;
-      });
-      if (!saved) {
+      let saveResolved = false;
+      let saveError = null;
+      try {
+        saveResolved = await this._enqueue(async () => {
+          // Serialized: re-read the record and the actor's id before writing.
+          const latest = await LinkStore.get(fresh.pairId);
+          if (!latest || latest.status !== 'pending' || !this._isOurs(actor, awayOmniId)) return false;
+          await LinkStore.save(done);
+          return true;
+        });
+      } catch (err) {
+        saveError = err;
+      }
+      // Never discard a character a saved record points at: if the save threw,
+      // re-read to see whether the write landed.
+      const latest = saveResolved ? null : await LinkStore.get(fresh.pairId).catch(() => null);
+      if (awayCreationOutcome({ saveResolved, record: latest, omniId: boundId }) === 'discard') {
+        if (saveError) throw saveError;
         // Claimed elsewhere while we were creating: remove the character this call just made.
         await this._discardAway(actor, boundId);
         ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.claimed'));
         return null;
       }
-      await this._rememberOverrides(fresh, picks);
-      await this.refreshIndex();
-      return actor;
     } catch (err) {
       await this._discardAway(actor, boundId);
       console.error('Omnipresence | creating the linked character failed', err);
       // The record was never changed, so it is still pending and the screen can retry.
       throw new Error(game.i18n.format('OMNIPRESENCE.cross.create.failed', { reason: err.message }), { cause: err });
     }
+
+    // The link is saved: from here on the character is never discarded.
+    try {
+      await this._rememberOverrides(fresh, picks);
+      await this.refreshIndex();
+    } catch (err) {
+      console.error('Omnipresence | follow-up after creating a linked character failed', err);
+      ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.followUpFailed'));
+    }
+    return actor;
   }
 
   /** Delete the character a failed createAway made and drop the binding it took. Never looks anything up by name or flag. */
@@ -353,13 +370,7 @@ export class CrossEngine {
     }
     if (omniId) {
       try {
-        await Bindings._writes;
-        delete Bindings._pending[omniId];
-        const all = { ...(game.settings.get('omnipresence', Bindings.SETTING) ?? {}) };
-        if (omniId in all) {
-          delete all[omniId];
-          await game.settings.set('omnipresence', Bindings.SETTING, all);
-        }
+        await Bindings.unbind(omniId);   // only ever the id this createAway call generated
       } catch (err) {
         console.error('Omnipresence | could not drop the binding of the removed character', err);
       }

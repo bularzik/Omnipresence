@@ -221,5 +221,6 @@
   "OMNIPRESENCE.cross.pending.declineTitle": "Decline linked character",
   "OMNIPRESENCE.cross.pending.declineBody": "Remove the pending link for {name}? The character in the other world stays as it is, unlinked.",
   "OMNIPRESENCE.cross.pending.button": "Linked characters waiting",
-  "OMNIPRESENCE.cross.create.failed": "The character could not be created, so nothing was kept: {reason}"
+  "OMNIPRESENCE.cross.create.failed": "The character could not be created, so nothing was kept: {reason}",
+  "OMNIPRESENCE.cross.create.followUpFailed": "The character was created and linked, but remembering your picks or refreshing the link list failed. Reload if the list looks out of date."
 }

@@ -660,3 +660,21 @@ test('initialSubclass: pick one unless this character has a remembered pick for 
   assert.equal(initialSubclass({ remembered: 'Nightwalker', subclasses, className: 'Rogue' }), 'Nightwalker');
   assert.equal(initialSubclass({ remembered: 'School Of War', subclasses, className: null }), null);
 });
+
+// ---------------------------------------------------------------- keep or discard a created away character
+import { awayCreationOutcome } from '../scripts/cross/cross-logic.js';
+
+test('awayCreationOutcome: only a character whose link was never saved is discarded', () => {
+  const linkedTo = id => ({ status: 'linked', sides: { away: { omniId: id } } });
+  // the save resolved: the record points at this actor
+  assert.equal(awayCreationOutcome({ saveResolved: true, record: null, omniId: 'a1' }), 'keep');
+  // the save threw but the write landed
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo('a1'), omniId: 'a1' }), 'keep');
+  // the save threw and the record is still pending
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: { status: 'pending', sides: { away: { omniId: null } } }, omniId: 'a1' }), 'discard');
+  // linked, but to another world's actor
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo('other'), omniId: 'a1' }), 'discard');
+  // record unreadable or gone, or no id was ever assigned
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: null, omniId: 'a1' }), 'discard');
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo(null), omniId: null }), 'discard');
+});
