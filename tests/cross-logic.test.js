@@ -297,7 +297,7 @@ test('stale when the source never published a snapshot', () => {
 });
 
 test('pending record is stale', () => {
-  const r = linked({ base: null, cur: { home: snap('dnd5e', 5), away: null }, status: 'pending' });
+  const r = linked({ base: null, cur: { home: snap('dnd5e', 5), away: null }, credited: { home: 5, away: 3 }, status: 'pending' });
   assert.deepEqual(buildCrossingRows({ record: r, from: 'home', destSnapshot: null, rules }), { rows: [], stale: true });
 });
 
