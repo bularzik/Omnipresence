@@ -301,37 +301,69 @@ export class CrossEngine {
       return null;
     }
     const applier = getApplier(game.system.id);
-    const actor = await applier.createCharacter({ record: fresh, picks, owner: this._ownerFor(fresh) });
+    // Only ever clean up what THIS call created: hold the actor and the id it was bound under.
+    let actor = null;
+    let boundId = null;
+    try {
+      // The appliers delete a character they could not finish building and rethrow.
+      actor = await applier.createCharacter({ record: fresh, picks, owner: this._ownerFor(fresh) });
 
-    const awayOmniId = foundry.utils.randomID(16);
-    await actor.update({ 'flags.omnipresence.id': awayOmniId }, { omnipresenceInternal: true });
-    await Bindings.bind(actor);
+      const awayOmniId = foundry.utils.randomID(16);
+      await actor.update({ 'flags.omnipresence.id': awayOmniId }, { omnipresenceInternal: true });
+      boundId = awayOmniId;
+      await Bindings.bind(actor);
 
-    const itemMap = actor.items
-      .filter(i => i.getFlag('omnipresence', 'cross')?.pairId === fresh.pairId)
-      .map(i => ({ home: i.getFlag('omnipresence', 'cross').counterpartId, away: i.id }));
-    const awaySnapshot = extractSnapshot(game.system.id, actor.toObject());
-    const done = completeLink(fresh, {
-      awayOmniId, worldId: game.world.id, worldTitle: game.world.title,
-      awaySnapshot, itemMap, picks, now: new Date().toISOString()
-    });
-    done.sides.away.ownerName = SyncRegistry.resolveOwnerName(actor);
-    const saved = await this._enqueue(async () => {
-      // Serialized: re-read the record and the actor's id before writing.
-      const latest = await LinkStore.get(fresh.pairId);
-      if (!latest || latest.status !== 'pending' || !this._isOurs(actor, awayOmniId)) return false;
-      await LinkStore.save(done);
-      return true;
-    });
-    if (!saved) {
-      // Claimed elsewhere while we were creating: remove the character this call just made.
-      await actor.delete();
-      ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.claimed'));
-      return null;
+      const itemMap = actor.items
+        .filter(i => i.getFlag('omnipresence', 'cross')?.pairId === fresh.pairId)
+        .map(i => ({ home: i.getFlag('omnipresence', 'cross').counterpartId, away: i.id }));
+      const awaySnapshot = extractSnapshot(game.system.id, actor.toObject());
+      const done = completeLink(fresh, {
+        awayOmniId, worldId: game.world.id, worldTitle: game.world.title,
+        awaySnapshot, itemMap, picks, now: new Date().toISOString()
+      });
+      done.sides.away.ownerName = SyncRegistry.resolveOwnerName(actor);
+      const saved = await this._enqueue(async () => {
+        // Serialized: re-read the record and the actor's id before writing.
+        const latest = await LinkStore.get(fresh.pairId);
+        if (!latest || latest.status !== 'pending' || !this._isOurs(actor, awayOmniId)) return false;
+        await LinkStore.save(done);
+        return true;
+      });
+      if (!saved) {
+        // Claimed elsewhere while we were creating: remove the character this call just made.
+        await this._discardAway(actor, boundId);
+        ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.claimed'));
+        return null;
+      }
+      await this._rememberOverrides(fresh, picks);
+      await this.refreshIndex();
+      return actor;
+    } catch (err) {
+      await this._discardAway(actor, boundId);
+      console.error('Omnipresence | creating the linked character failed', err);
+      // The record was never changed, so it is still pending and the screen can retry.
+      throw new Error(game.i18n.format('OMNIPRESENCE.cross.create.failed', { reason: err.message }), { cause: err });
     }
-    await this._rememberOverrides(fresh, picks);
-    await this.refreshIndex();
-    return actor;
+  }
+
+  /** Delete the character a failed createAway made and drop the binding it took. Never looks anything up by name or flag. */
+  static async _discardAway(actor, omniId) {
+    if (actor) {
+      try { await actor.delete(); } catch (err) { console.error('Omnipresence | could not remove the partly created character', err); }
+    }
+    if (omniId) {
+      try {
+        await Bindings._writes;
+        delete Bindings._pending[omniId];
+        const all = { ...(game.settings.get('omnipresence', Bindings.SETTING) ?? {}) };
+        if (omniId in all) {
+          delete all[omniId];
+          await game.settings.set('omnipresence', Bindings.SETTING, all);
+        }
+      } catch (err) {
+        console.error('Omnipresence | could not drop the binding of the removed character', err);
+      }
+    }
   }
 
   /** Any pick that differs from the table's suggestion is saved for this world. */

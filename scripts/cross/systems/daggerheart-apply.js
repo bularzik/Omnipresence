@@ -100,26 +100,32 @@ export default {
     };
     if (owner) data.ownership = { default: 0, [owner.id]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER };
     const actor = await Actor.create(data);
+    // A failure part-way leaves no half-built actor behind.
+    try {
 
-    // One call at a time, in this order: the subclass needs the class.
-    for (const key of ['origin', 'background', 'class', 'subclass']) {
-      const uuid = picks.uuids?.[key];
-      if (!uuid) throw new Error(`Missing pick: ${key}`);
-      await actor.createEmbeddedDocuments('Item', [await docData(uuid)]);
-    }
+      // One call at a time, in this order: the subclass needs the class.
+      for (const key of ['origin', 'background', 'class', 'subclass']) {
+        const uuid = picks.uuids?.[key];
+        if (!uuid) throw new Error(`Missing pick: ${key}`);
+        await actor.createEmbeddedDocuments('Item', [await docData(uuid)]);
+      }
 
-    for (const item of home.items ?? []) {
-      if (excluded.has(item.id)) continue;
-      await this.createStandIn(actor, item, { pairId: record.pairId, counterpartId: item.id });
-    }
+      for (const item of home.items ?? []) {
+        if (excluded.has(item.id)) continue;
+        await this.createStandIn(actor, item, { pairId: record.pairId, counterpartId: item.id });
+      }
 
-    // The class item writes its background questions into the biography; keep them under the home biography.
-    if (home.biography) {
-      const current = actor.system.biography?.background ?? '';
-      await actor.update({ 'system.biography.background': `${home.biography}${current}` });
+      // The class item writes its background questions into the biography; keep them under the home biography.
+      if (home.biography) {
+        const current = actor.system.biography?.background ?? '';
+        await actor.update({ 'system.biography.background': `${home.biography}${current}` });
+      }
+      await this.grantLevels(actor, record.sides.away.creditedLevel);
+      return actor;
+    } catch (err) {
+      await actor.delete().catch(() => {});
+      throw err;
     }
-    await this.grantLevels(actor, record.sides.away.creditedLevel);
-    return actor;
   },
 
   async grantLevels(actor, creditedLevel) {

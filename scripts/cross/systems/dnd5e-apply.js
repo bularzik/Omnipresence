@@ -96,21 +96,27 @@ export default {
     };
     if (owner) data.ownership = { default: 0, [owner.id]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER };
     const actor = await Actor.create(data);
+    // A failure part-way leaves no half-built actor behind.
+    try {
 
-    for (const key of ['origin', 'background', 'class']) {
-      const uuid = picks.uuids?.[key];
-      if (!uuid) throw new Error(`Missing pick: ${key}`);
-      const item = await docData(uuid);
-      if (key === 'class') item.system.levels = 1;
-      await actor.createEmbeddedDocuments('Item', [item]);
-    }
+      for (const key of ['origin', 'background', 'class']) {
+        const uuid = picks.uuids?.[key];
+        if (!uuid) throw new Error(`Missing pick: ${key}`);
+        const item = await docData(uuid);
+        if (key === 'class') item.system.levels = 1;
+        await actor.createEmbeddedDocuments('Item', [item]);
+      }
 
-    for (const item of home.items ?? []) {
-      if (excluded.has(item.id)) continue;
-      await this.createStandIn(actor, item, { pairId: record.pairId, counterpartId: item.id });
+      for (const item of home.items ?? []) {
+        if (excluded.has(item.id)) continue;
+        await this.createStandIn(actor, item, { pairId: record.pairId, counterpartId: item.id });
+      }
+      await this.grantLevels(actor, record.sides.away.creditedLevel);
+      return actor;
+    } catch (err) {
+      await actor.delete().catch(() => {});
+      throw err;
     }
-    await this.grantLevels(actor, record.sides.away.creditedLevel);
-    return actor;
   },
 
   async grantLevels(actor, creditedLevel) {
