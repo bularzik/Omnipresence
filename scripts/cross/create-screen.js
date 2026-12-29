@@ -1,6 +1,6 @@
 import { CrossEngine } from './cross-engine.js';
 import { getPairRules } from './pair-rules.js';
-import { safeText } from './cross-logic.js';
+import { safeText, initialSubclass } from './cross-logic.js';
 import { getApplier } from './systems/apply-index.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -43,7 +43,7 @@ export class CreateScreen extends HandlebarsApplicationMixin(ApplicationV2) {
     const subs = this.usesSubclass ? o.subclasses.filter(s => s.className === cls?.name) : [];
     this.sel = {
       class: cls?.uuid ?? '',
-      subclass: (byName(subs, remembered.subclassName) ?? subs[0])?.uuid ?? '',
+      subclass: byName(subs, initialSubclass({ remembered: remembered.subclassName, subclasses: o.subclasses, className: cls?.name }))?.uuid ?? '',
       origin: byName(o.origins, name('origin'))?.uuid ?? '',
       background: byName(o.backgrounds, name('background'))?.uuid ?? ''
     };
@@ -54,7 +54,11 @@ export class CreateScreen extends HandlebarsApplicationMixin(ApplicationV2) {
     const o = this.pickOptions;
     const cls = o.classes.find(c => c.uuid === this.sel.class);
     const subs = this.usesSubclass ? o.subclasses.filter(s => s.className === cls?.name) : [];
-    if (!subs.some(s => s.uuid === this.sel.subclass)) this.sel.subclass = subs[0]?.uuid ?? '';
+    if (!subs.some(s => s.uuid === this.sel.subclass)) {
+      // The class changed (or none was picked): back to "Pick one", unless this character remembers a subclass of the new class.
+      const name = initialSubclass({ remembered: (this.record.plan.picks ?? {}).subclassName, subclasses: o.subclasses, className: cls?.name });
+      this.sel.subclass = byName(subs, name)?.uuid ?? '';
+    }
     const mark = (list, selected) => list.map(i => ({ uuid: i.uuid, name: i.name, selected: i.uuid === selected }));
     const home = this.record.sides.home.snapshot;
     return {

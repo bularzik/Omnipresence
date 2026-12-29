@@ -643,3 +643,20 @@ test('pendingEntries lists usable pending records for this system and skips the 
   assert.deepEqual(pendingEntries([], 'daggerheart'), []);
   assert.deepEqual(pendingEntries(null, 'daggerheart'), []);
 });
+
+// ---------------------------------------------------------------- subclass is never guessed
+import { initialSubclass } from '../scripts/cross/cross-logic.js';
+
+test('initialSubclass: pick one unless this character has a remembered pick for the chosen class', () => {
+  const subclasses = [
+    { name: 'School Of Knowledge', className: 'Wizard' },
+    { name: 'School Of War', className: 'Wizard' },
+    { name: 'Nightwalker', className: 'Rogue' }
+  ];
+  assert.equal(initialSubclass({ remembered: undefined, subclasses, className: 'Wizard' }), null);
+  assert.equal(initialSubclass({ remembered: null, subclasses, className: 'Wizard' }), null);
+  assert.equal(initialSubclass({ remembered: 'school of war', subclasses, className: 'Wizard' }), 'School Of War');
+  assert.equal(initialSubclass({ remembered: 'Nightwalker', subclasses, className: 'Wizard' }), null);
+  assert.equal(initialSubclass({ remembered: 'Nightwalker', subclasses, className: 'Rogue' }), 'Nightwalker');
+  assert.equal(initialSubclass({ remembered: 'School Of War', subclasses, className: null }), null);
+});

@@ -386,3 +386,15 @@ export function pendingEntries(records, systemId) {
   }
   return out;
 }
+
+/**
+ * The subclass the create screen starts on: only a remembered pick for this
+ * character that belongs to the chosen class; otherwise null ("Pick one").
+ * A subclass is never guessed.
+ */
+export function initialSubclass({ remembered, subclasses, className }) {
+  if (!remembered || !className) return null;
+  const norm = v => String(v ?? '').trim().toLowerCase();
+  const hit = (subclasses ?? []).find(s => s.className === className && norm(s.name) === norm(remembered));
+  return hit ? hit.name : null;
+}
