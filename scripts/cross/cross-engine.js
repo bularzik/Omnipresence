@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -21,12 +21,19 @@ export class CrossEngine {
   static linkIndex = new Map();
   /** pairId -> pair record, read once per index refresh so sheet renders never read the pack. */
   static recordCache = new Map();
+  /** Every sync id any pair record references, either side, ANY system (the links pack is shared). */
+  static referencedIds = new Set();
+  static indexLoaded = false;
   /** How many pending characters wait in this world (for the directory button). */
   static pendingHere = 0;
   static _timers = new Map();
   static _queue = Promise.resolve();
 
   static registerSettings() {
+    // An id a pair record references is bound only by the link flow or a GM import, never automatically.
+    Bindings.registerBindGuard(omniId => forbidsAutoBind({
+      available: this.available(), indexLoaded: this.indexLoaded, referenced: this.referencedIds.has(omniId)
+    }));
     game.settings.register('omnipresence', this.OVERRIDES_SETTING, {
       name: 'Cross-system pick overrides', scope: 'world', config: false, type: Object, default: {}
     });
@@ -68,6 +75,8 @@ export class CrossEngine {
     }
     this.linkIndex = nextIndex;
     this.recordCache = nextCache;
+    this.referencedIds = new Set(records.flatMap(r => ['home', 'away'].map(side => r.sides?.[side]?.omniId).filter(Boolean)));
+    this.indexLoaded = true;
     // The directory's pending-characters button follows the count.
     if (previousPending !== this.pendingHere) ui.actors?.render();
     Hooks.callAll('omnipresence.crossIndexRefreshed');
@@ -81,6 +90,12 @@ export class CrossEngine {
     this._indexTimer = setTimeout(() => {
       this.refreshIndex().catch(err => console.error('Omnipresence | refreshing the link index failed', err));
     }, 300);
+  }
+
+  /** Load the index before the bindings are built, so the bind guard can answer. */
+  static async loadIndex() {
+    if (!this.available()) return;
+    await this.refreshIndex();
   }
 
   static async init() {

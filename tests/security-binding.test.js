@@ -274,3 +274,53 @@ test('validateFolderRemoval: a missing copy is a silent no-op success, but never
   assert.equal(validateFolderRemoval({ ...gone, bound: true }), true);
   assert.equal(validateFolderRemoval({ ...gone, bound: false }), false);
 });
+
+// ---------------------------------------------------------------------------
+// Ids referenced by a cross-system pair record are never auto-bound.
+
+import { adoptAllowed as adoptAllowedX } from '../scripts/security-logic.js';
+
+test('decidePushBinding: a forbidden id is refused where a new enrollment would have been bound', () => {
+  const base = { binding: null, docType: 'Actor', docId: 'a1', copyExists: false, otherCarrier: false };
+  assert.equal(decidePushBinding(base), 'bind');                                   // unreferenced: unchanged
+  assert.equal(decidePushBinding({ ...base, forbidden: false }), 'bind');
+  assert.equal(decidePushBinding({ ...base, forbidden: true }), 'refuse');         // referenced + auto-bind
+  // an existing binding is decided as before, forbidden or not
+  assert.equal(decidePushBinding({ ...base, binding: { type: 'Actor', id: 'a1' }, forbidden: true }), 'proceed');
+  assert.equal(decidePushBinding({ ...base, binding: { type: 'Actor', id: 'zz' }, forbidden: true }), 'refuse');
+});
+
+test('adoptAllowed: a forbidden id is never adopted on a player\'s behalf', () => {
+  const ok = {
+    binding: null, boundDocCarriesId: false,
+    copy: { exists: true, ownerName: 'Alice', mergedInto: null },
+    docOwner: { name: 'Alice', isGM: false }, selected: true, enrolled: true, otherCarrier: false
+  };
+  assert.equal(adoptAllowedX(ok), true);
+  assert.equal(adoptAllowedX({ ...ok, forbidden: false }), true);
+  assert.equal(adoptAllowedX({ ...ok, forbidden: true }), false);
+});
+
+test('buildBindings: a forbidden id carried once is not bound, it is listed for the GM; others are unchanged', () => {
+  const carriers = [{ omniId: 'ref', type: 'Actor', id: 'a1' }, { omniId: 'free', type: 'Actor', id: 'a2' }];
+  const plain = buildBindings(carriers);
+  assert.deepEqual(Object.keys(plain.bindings).sort(), ['free', 'ref']);
+  const guarded = buildBindings(carriers, id => id === 'ref');
+  assert.deepEqual(Object.keys(guarded.bindings), ['free']);
+  assert.deepEqual(guarded.duplicates, { ref: [{ type: 'Actor', id: 'a1' }] });
+});
+
+test('resolveDuplicateBindings: a forbidden id is never bound automatically, even with one enrolled carrier', () => {
+  const dups = { ref: [{ type: 'Actor', id: 'a1' }], free: [{ type: 'Actor', id: 'a2' }] };
+  const carriers = [{ omniId: 'ref', type: 'Actor', id: 'a1', enrolled: true }, { omniId: 'free', type: 'Actor', id: 'a2', enrolled: true }];
+  assert.deepEqual(Object.keys(resolveDuplicateBindings(dups, carriers).bind).sort(), ['free', 'ref']);
+  const out = resolveDuplicateBindings(dups, carriers, id => id === 'ref');
+  assert.deepEqual(Object.keys(out.bind), ['free']);
+  assert.deepEqual(out.remaining.ref, [{ type: 'Actor', id: 'a1' }]);
+});
+
+test('pushRefusalRecord: a forbidden refusal is listed for the GM even with no shared copy and no other carrier', () => {
+  const input = { omniId: 'ref', bound: false, copyExists: false, doc: { type: 'Actor', id: 'a1' }, others: [] };
+  assert.equal(pushRefusalRecord(input), null);                                     // unchanged
+  assert.deepEqual(pushRefusalRecord({ ...input, forbidden: true }), [{ type: 'Actor', id: 'a1' }]);
+});

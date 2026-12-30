@@ -51,6 +51,13 @@ Hooks.once('ready', async () => {
     } catch (err) {
       console.error('Omnipresence | pack ownership check failed', err);
     }
+    // The cross-system index must be loaded first: the bind guard refuses every
+    // auto-bind until it can say which ids a pair record references.
+    try {
+      await CrossEngine.loadIndex();
+    } catch (err) {
+      console.error('Omnipresence | link index failed to load; auto-binding stays refused', err);
+    }
     try {
       // Active GM: bind each shared copy to its local document (built from
       // this world's documents on the first login after the upgrade) before

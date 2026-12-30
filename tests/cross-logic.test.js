@@ -698,3 +698,13 @@ test('awayCreationOutcome: only a character whose link was never saved is discar
   assert.equal(awayCreationOutcome({ saveResolved: false, record: null, omniId: 'a1' }), 'discard');
   assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo(null), omniId: null }), 'discard');
 });
+
+// ---------------------------------------------------------------- bind guard
+import { forbidsAutoBind } from '../scripts/cross/cross-logic.js';
+
+test('forbidsAutoBind: referenced ids only, failing closed while the index has not loaded', () => {
+  assert.equal(forbidsAutoBind({ available: false, indexLoaded: false, referenced: false }), false);   // v13 / unsupported: inert
+  assert.equal(forbidsAutoBind({ available: true, indexLoaded: false, referenced: false }), true);     // cannot check yet: closed
+  assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: true }), true);
+  assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: false }), false);
+});

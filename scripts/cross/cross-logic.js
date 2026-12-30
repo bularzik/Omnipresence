@@ -426,3 +426,14 @@ export function awayCreationOutcome({ saveResolved, record, omniId }) {
   if (omniId && record?.status === 'linked' && record.sides?.away?.omniId === omniId) return 'keep';
   return 'discard';
 }
+
+/**
+ * May the module refuse to auto-bind this sync id? True for an id any pair
+ * record references (either side, any system), and, failing closed, for every
+ * id until the index of records has loaded. Inert where the feature is not
+ * available (Foundry 13, unsupported system).
+ */
+export function forbidsAutoBind({ available, indexLoaded, referenced }) {
+  if (!available) return false;
+  return !indexLoaded || !!referenced;
+}
