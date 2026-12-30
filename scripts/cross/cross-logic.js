@@ -446,19 +446,81 @@ export function nextPendingLevel({ current, changed, credited, max = Infinity })
   return target > (Number(current) || 0) ? target : null;
 }
 
+const sameValue = (a, b) => String(a ?? '') === String(b ?? '');
+
 /**
  * Carry the crossing screen's per-row state (ticks, edited values, "create as"
- * choices) across a re-render. Rows still present keep what the GM set, new
- * rows get their defaults, rows that vanished are dropped.
+ * choices) across a re-render. Only what the GM actually changed is kept
+ * (`edited`, set by readRowState): an unedited row takes the NEW suggestion and
+ * default, so a stale suggestion is never kept as though the GM typed it. Rows
+ * that vanished are dropped.
  */
 export function mergeRowState(previous, rows) {
   const prev = previous ?? {};
-  const out = { ticked: {}, values: {}, createAs: {} };
+  const was = prev.edited ?? {};
+  const out = { ticked: {}, values: {}, createAs: {}, edited: { ticked: {}, values: {}, createAs: {} } };
   for (const row of rows ?? []) {
-    out.ticked[row.id] = prev.ticked && row.id in prev.ticked ? !!prev.ticked[row.id] : !!row.ticked;
-    if (prev.values && row.id in prev.values) out.values[row.id] = prev.values[row.id];
-    else if (row.suggested !== null && row.suggested !== undefined) out.values[row.id] = row.suggested;
-    if (prev.createAs && row.id in prev.createAs) out.createAs[row.id] = prev.createAs[row.id];
+    const id = row.id;
+    if (was.ticked?.[id] && prev.ticked && id in prev.ticked) {
+      out.ticked[id] = !!prev.ticked[id];
+      out.edited.ticked[id] = true;
+    } else {
+      out.ticked[id] = !!row.ticked;
+    }
+    if (was.values?.[id] && prev.values && id in prev.values) {
+      out.values[id] = prev.values[id];
+      out.edited.values[id] = true;
+    } else if (row.suggested !== null && row.suggested !== undefined) {
+      out.values[id] = row.suggested;
+    }
+    if (was.createAs?.[id] && prev.createAs && id in prev.createAs) {
+      out.createAs[id] = prev.createAs[id];
+      out.edited.createAs[id] = true;
+    }
+  }
+  return out;
+}
+
+/**
+ * Fold what the screen's inputs show right now into the row state, judged
+ * against the rows currently displayed: a value counts as the GM's (edited)
+ * only when it differs from that row's suggestion, a tick only when it differs
+ * from the row's default, a "create as" choice only when one is picked. Rows
+ * the inputs do not show are left as they were.
+ * @param {object|null} previous the state from mergeRowState/readRowState
+ * @param {Array} rows the rows the inputs were rendered from
+ * @param {{ticked: Object, values: Object, createAs: Object}} read the inputs' current contents
+ */
+export function readRowState(previous, rows, read) {
+  const out = {
+    ticked: { ...(previous?.ticked ?? {}) }, values: { ...(previous?.values ?? {}) }, createAs: { ...(previous?.createAs ?? {}) },
+    edited: {
+      ticked: { ...(previous?.edited?.ticked ?? {}) },
+      values: { ...(previous?.edited?.values ?? {}) },
+      createAs: { ...(previous?.edited?.createAs ?? {}) }
+    }
+  };
+  const byId = new Map((rows ?? []).map(r => [r.id, r]));
+  const mark = (field, id, differs) => {
+    if (differs) out.edited[field][id] = true;
+    else delete out.edited[field][id];
+  };
+  for (const [id, checked] of Object.entries(read?.ticked ?? {})) {
+    const row = byId.get(id);
+    if (!row) continue;
+    out.ticked[id] = !!checked;
+    mark('ticked', id, !!checked !== !!row.ticked);
+  }
+  for (const [id, value] of Object.entries(read?.values ?? {})) {
+    const row = byId.get(id);
+    if (!row) continue;
+    out.values[id] = value;
+    mark('values', id, !sameValue(value, row.suggested));
+  }
+  for (const [id, value] of Object.entries(read?.createAs ?? {})) {
+    if (!byId.has(id)) continue;
+    out.createAs[id] = value;
+    mark('createAs', id, !!value);
   }
   return out;
 }

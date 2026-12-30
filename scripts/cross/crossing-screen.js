@@ -1,5 +1,5 @@
 import { CrossEngine } from './cross-engine.js';
-import { safeText, mergeRowState } from './cross-logic.js';
+import { safeText, mergeRowState, readRowState } from './cross-logic.js';
 import { OmnipresenceDashboard } from '../gm-dashboard.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -105,13 +105,19 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
     if (label) label.textContent = String(n);
   }
 
-  /** Read every row's tick, value and Create-as choice from the DOM into this.rowState. */
+  /**
+   * Read every row's tick, value and Create-as choice from the DOM into this.rowState.
+   * Only what differs from the displayed rows' suggestions and defaults counts as
+   * the GM's edit, so a later re-render with new suggestions does not keep old ones.
+   */
   _readState() {
     const el = this.element;
     if (!el || !this.rowState) return;
-    for (const i of el.querySelectorAll('input[data-tick]')) this.rowState.ticked[i.dataset.tick] = i.checked;
-    for (const i of el.querySelectorAll('input[data-value]')) this.rowState.values[i.dataset.value] = i.value;
-    for (const s of el.querySelectorAll('select[data-create-as]')) this.rowState.createAs[s.dataset.createAs] = s.value;
+    const read = { ticked: {}, values: {}, createAs: {} };
+    for (const i of el.querySelectorAll('input[data-tick]')) read.ticked[i.dataset.tick] = i.checked;
+    for (const i of el.querySelectorAll('input[data-value]')) read.values[i.dataset.value] = i.value;
+    for (const s of el.querySelectorAll('select[data-create-as]')) read.createAs[s.dataset.createAs] = s.value;
+    this.rowState = readRowState(this.rowState, this.prep?.rows ?? [], read);
   }
 
   _collect() {

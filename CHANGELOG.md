@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The crossing screen no longer keeps an old suggested value as if you had
+  typed it.** After Dismiss re-draws the rows, a row you had not edited shows its
+  new suggestion; only values, ticks and "create as" choices you changed stay.
 - **A failed link-index read no longer wastes the first bindings build.** When a
   world upgraded from before 0.10.0 could not read the linked-characters pack
   at that very login, nothing was bound and the build was still marked done, so

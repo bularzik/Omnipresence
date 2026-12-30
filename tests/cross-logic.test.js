@@ -576,9 +576,9 @@ test('level row destGain is 0 when the destination did not gain or went down', (
 });
 
 // ---------------------------------------------------------------- screen state across re-renders
-import { mergeRowState } from '../scripts/cross/cross-logic.js';
+import { mergeRowState, readRowState } from '../scripts/cross/cross-logic.js';
 
-test('mergeRowState keeps the GM\'s choices for rows still present, defaults new ones, drops vanished ones', () => {
+test('mergeRowState keeps the GM\'s edited choices for rows still present, defaults new ones, drops vanished ones', () => {
   const rows = [
     { id: 'level', ticked: true, suggested: 2 },
     { id: 'gained:a', ticked: true, suggested: 1 },
@@ -588,17 +588,60 @@ test('mergeRowState keeps the GM\'s choices for rows still present, defaults new
   const previous = {
     ticked: { level: true, 'gained:a': false, 'qty:b': true, 'currency': true },
     values: { level: '3', 'qty:b': '', currency: '200' },
-    createAs: { 'gained:a': 'Compendium.x.y.Item.z', currency: 'ignored' }
+    createAs: { 'gained:a': 'Compendium.x.y.Item.z', currency: 'ignored' },
+    edited: {
+      ticked: { 'gained:a': true, 'qty:b': true, currency: true },
+      values: { level: true, 'qty:b': true, currency: true },
+      createAs: { 'gained:a': true, currency: true }
+    }
   };
   const merged = mergeRowState(previous, rows);
   assert.deepEqual(merged.ticked, { level: true, 'gained:a': false, 'qty:b': true, 'lost:new': true });
   assert.equal(merged.values.level, '3');
+  assert.equal(merged.values['qty:b'], '');             // the GM cleared it: that is an edit
   assert.equal(merged.values['gained:a'], 1);          // default from the row
   assert.equal(merged.values['lost:new'], 0);
   assert.equal('currency' in merged.values, false);
   assert.equal(merged.createAs['gained:a'], 'Compendium.x.y.Item.z');
   assert.equal('currency' in merged.createAs, false);
+  assert.equal('currency' in merged.edited.values, false);
   assert.equal(mergeRowState(null, rows).ticked.level, true);
+});
+
+test('mergeRowState: an unedited row takes the NEW suggestion, an edited row keeps the GM\'s value', () => {
+  const before = [
+    { id: 'level', ticked: true, suggested: 2 },
+    { id: 'qty:b', ticked: true, suggested: 4 },
+    { id: 'lost:c', ticked: true, suggested: 0 }
+  ];
+  const first = mergeRowState(null, before);
+  // The screen read the DOM: level untouched, qty:b typed by the GM, lost:c unticked by the GM.
+  const read = readRowState(first, before, { ticked: { level: true, 'qty:b': true, 'lost:c': false }, values: { level: '2', 'qty:b': '7' }, createAs: {} });
+  const after = [
+    { id: 'level', ticked: true, suggested: 3 },       // suggestion moved (destination edited meanwhile)
+    { id: 'qty:b', ticked: true, suggested: 5 },
+    { id: 'lost:c', ticked: false, suggested: 0 }      // default changed too
+  ];
+  const merged = mergeRowState(read, after);
+  assert.equal(merged.values.level, 3);                // stale suggestion is not kept as a GM edit
+  assert.equal(merged.values['qty:b'], '7');           // the GM's own value survives
+  assert.equal(merged.ticked['lost:c'], false);        // the GM's untick survives
+  assert.equal(merged.ticked.level, true);
+});
+
+test('readRowState: a value or tick equal to the row\'s default is not an edit; a change is', () => {
+  const rows = [{ id: 'level', ticked: true, suggested: 2 }, { id: 'gained:a', ticked: true, suggested: 1 }];
+  const s = readRowState(null, rows, { ticked: { level: true, 'gained:a': true }, values: { level: '2', 'gained:a': '1' }, createAs: { 'gained:a': '' } });
+  assert.deepEqual(s.edited, { ticked: {}, values: {}, createAs: {} });
+  const t = readRowState(s, rows, { ticked: { level: false, 'gained:a': true }, values: { level: '0', 'gained:a': '1' }, createAs: { 'gained:a': 'Item.x' } });
+  assert.deepEqual(t.edited, { ticked: { level: true }, values: { level: true }, createAs: { 'gained:a': true } });
+  // typing the suggestion back clears the edit
+  const u = readRowState(t, rows, { ticked: { level: true, 'gained:a': true }, values: { level: '2', 'gained:a': '1' }, createAs: { 'gained:a': '' } });
+  assert.deepEqual(u.edited, { ticked: {}, values: {}, createAs: {} });
+  // a row the DOM no longer shows keeps its old state untouched
+  const v = readRowState(t, rows, { ticked: {}, values: {}, createAs: {} });
+  assert.equal(v.edited.values.level, true);
+  assert.equal(v.values.level, '0');
 });
 
 // ---------------------------------------------------------------- stale published state
