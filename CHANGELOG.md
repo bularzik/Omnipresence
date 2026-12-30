@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Cancel in the document picker no longer counts as accepting.** Clicking
+  Cancel (or closing the window) at first sync used to mark you as set up with
+  nothing chosen, so you were never asked again; in Manage synced documents it
+  was treated as Save. Both now change nothing.
+
 ## [0.10.2] - 2026-11-29
 
 ### Fixed

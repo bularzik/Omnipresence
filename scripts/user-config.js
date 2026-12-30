@@ -1,5 +1,6 @@
 import { SyncRegistry } from './sync-registry.js';
 import { DocPicker } from './doc-picker.js';
+import { isPickerResult } from './sync-logic.js';
 import { runLoginReconcile } from './reconcile.js';
 
 /**
@@ -106,7 +107,7 @@ export function registerUserConfigInjection() {
       try {
         const before = SyncRegistry.getSelection(game.user.id);
         const result = await DocPicker.open({ mode: 'manage', preselected: before });
-        if (!result) return; // dismissed — change nothing
+        if (!isPickerResult(result)) return; // dismissed — change nothing
 
         await SyncRegistry.setSelection(game.user.id, {
           actorIds: result.actorIds,

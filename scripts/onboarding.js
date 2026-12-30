@@ -1,6 +1,6 @@
 import { SyncRegistry } from './sync-registry.js';
 import { DocPicker } from './doc-picker.js';
-import { decideOnboarding } from './sync-logic.js';
+import { decideOnboarding, isPickerResult } from './sync-logic.js';
 import { FolderSync } from './folder-sync.js';
 
 export class Onboarding {
@@ -25,7 +25,7 @@ export class Onboarding {
       }
 
       const result = await DocPicker.open({ mode: 'onboarding', preselected: null });
-      if (!result) return false; // dismissed → leave unonboarded, re-ask
+      if (!isPickerResult(result)) return false; // dismissed → leave unonboarded, re-ask
       await this._applyResult(userId, result);
       return true;
     } catch (err) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest } from '../scripts/sync-logic.js';
+import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest, isPickerResult } from '../scripts/sync-logic.js';
 
 const T0 = '2026-06-14T10:00:00.000Z';
 const T1 = '2026-06-14T11:00:00.000Z';
@@ -1116,4 +1116,22 @@ test('isValidMergeRequest: rejects missing, self, stubbed, and malformed entries
   assert.equal(isValidMergeRequest({ from: 'Y', to: 'Z' }, 'Dan', PACK), false);
   assert.equal(isValidMergeRequest(null, 'Dan', PACK), false);
   assert.equal(isValidMergeRequest({ from: 'Y', to: 'X' }, null, PACK), false);
+});
+
+// --- picker result shape (op-abq) -------------------------------------------
+
+test('isPickerResult: accepts a real result', () => {
+  assert.equal(isPickerResult({ actorIds: [], journalIds: ['a'], folderIds: [], macros: true }), true);
+});
+test('isPickerResult: rejects the substituted action name, false, null, undefined', () => {
+  assert.equal(isPickerResult('cancel'), false);
+  assert.equal(isPickerResult(false), false);
+  assert.equal(isPickerResult(null), false);
+  assert.equal(isPickerResult(undefined), false);
+});
+test('isPickerResult: rejects a result missing or mangling its lists', () => {
+  assert.equal(isPickerResult({}), false);
+  assert.equal(isPickerResult({ actorIds: [], journalIds: [] }), false);
+  assert.equal(isPickerResult({ actorIds: [], journalIds: [], folderIds: 'x' }), false);
+  assert.equal(isPickerResult({ actorIds: {}, journalIds: [], folderIds: [] }), false);
 });

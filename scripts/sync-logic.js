@@ -835,3 +835,19 @@ export function isValidMergeRequest(entry, requesterName, packIndex) {
   if (src.mergedInto || dst.mergedInto) return false;
   return src.ownerName === requesterName && dst.ownerName === requesterName;
 }
+
+/**
+ * Whether a document-picker result is a real confirmation. DialogV2
+ * substitutes the button's action name ('cancel') when a callback returns
+ * nothing, so truthiness cannot be trusted: accept only an object whose three
+ * id lists are arrays. Anything else (Cancel, closing the window, null) means
+ * "dismissed, change nothing".
+ * @param {*} result
+ * @returns {boolean}
+ */
+export function isPickerResult(result) {
+  return !!result && typeof result === 'object'
+    && Array.isArray(result.actorIds)
+    && Array.isArray(result.journalIds)
+    && Array.isArray(result.folderIds);
+}
