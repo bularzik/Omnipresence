@@ -81,31 +81,46 @@ test('a compendium write by client A is visible to client B without an explicit 
       return { name: doc?.name ?? null, syncedAt: doc?.getFlag('omnipresence', 'syncedAt') ?? null };
     }, omniId);
   } finally {
-    // Remove the probe actor and its pack copy, guarded independently, so a
-    // mid-run failure (a failed enroll, a network hiccup, or the `warmed`/
-    // `seenByB` assertions themselves catching a real staleness regression)
-    // cannot leak fixtures into the world every later spec runs against.
-    // Deleted by NAME, never gated on omniId: the create/enroll/push evaluate
-    // below can throw after Actor.create succeeds, leaving a probe behind with
-    // omniId never assigned.
+    // Remove everything the probe left, in the order that cannot leave residue
+    // (op-ij1): unenroll first (an enrolled actor that is deleted is re-imported
+    // at the next login), then the shared copy (by sync id AND by the two probe
+    // names, so a copy under an id we never learned is still removed), then the
+    // binding, and only then the local actors. Each step is guarded on its own,
+    // so a mid-run failure (a failed enroll, a network hiccup, or the
+    // `warmed`/`seenByB` assertions catching a real staleness regression) cannot
+    // leak fixtures into the world every later spec runs against. Keyed by NAME,
+    // never gated on omniId: the create/enroll/push evaluate above can throw
+    // after Actor.create succeeds, leaving a probe behind with omniId unassigned.
     try {
-      await pageA.evaluate(async () => {
-        for (const a of game.actors.filter(a => a.name === 'Omni Staleness Probe' || a.name === 'Omni Staleness Probe Renamed')) {
-          try { await a.delete(); } catch (e) { console.error('staleness cleanup: actor', e); }
+      await pageA.evaluate(async (knownId) => {
+        const NAMES = ['Omni Staleness Probe', 'Omni Staleness Probe Renamed'];
+        const { SyncRegistry } = await import('/modules/omnipresence/scripts/sync-registry.js');
+        const { SyncEngine } = await import('/modules/omnipresence/scripts/sync-engine.js');
+        const { Bindings } = await import('/modules/omnipresence/scripts/bindings.js');
+        const probes = game.actors.filter(a => NAMES.includes(a.name));
+        const ids = new Set([knownId, ...probes.map(a => a.getFlag('omnipresence', 'id'))].filter(Boolean));
+        for (const a of probes) {
+          try { await SyncRegistry.unenroll(a); } catch (e) { console.error('staleness cleanup: unenroll', e); }
         }
-      });
-    } catch (e) { console.error('staleness cleanup: actor evaluate', e); }
-    try {
-      if (omniId) {
-        await pageA.evaluate(async (id) => {
-          const { SyncEngine } = await import('/modules/omnipresence/scripts/sync-engine.js');
+        try {
           const pack = game.packs.get(SyncEngine.PACK_ID);
           pack.clear();
-          const comp = (await pack.getDocuments()).find(d => d.getFlag('omnipresence', 'id') === id);
-          await comp?.delete();
-        }, omniId);
-      }
-    } catch (e) { console.error('staleness cleanup: pack copy', e); }
+          for (const d of await pack.getDocuments()) {
+            if (ids.has(d.getFlag('omnipresence', 'id')) || NAMES.includes(d.name)) {
+              ids.add(d.getFlag('omnipresence', 'id'));
+              try { await d.delete(); } catch (e) { console.error('staleness cleanup: pack copy', e); }
+            }
+          }
+        } catch (e) { console.error('staleness cleanup: pack scan', e); }
+        for (const id of ids) {
+          if (!id) continue;
+          try { await Bindings.unbind(id); } catch (e) { console.error('staleness cleanup: unbind', e); }
+        }
+        for (const a of probes) {
+          try { await a.delete(); } catch (e) { console.error('staleness cleanup: actor', e); }
+        }
+      }, omniId ?? null);
+    } catch (e) { console.error('staleness cleanup: evaluate', e); }
   }
 
   // Assertions run after cleanup, so a failure here still leaves the world
