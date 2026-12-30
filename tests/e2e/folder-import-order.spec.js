@@ -27,6 +27,8 @@ const notesInTree = page => page.evaluate(({ CC, ROOT_NAME }) =>
 
 test('importing a campaign folder leaves exactly one Notes journal', async () => {
   test.skip(!companionActive, 'mej-campaign-companion is not active in this world');
+  // A killed earlier run must not leave a second probe root behind.
+  await cleanup(gmPage);
   try {
     // A synced campaign: root with a subfolder, one Notes journal, then the
     // campaign flag (set last so the companion finds its Notes journal).

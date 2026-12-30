@@ -7,15 +7,25 @@ import { loginToFoundry, sweepProbes } from './helpers.js';
 const NAME = 'Omni Push Race Probe';
 let browser, gmContext, gmPage;
 
+// Unenroll before deleting, as the other specs do: sweepProbes deletes the
+// actor but would leave its registry entry and binding record behind.
+async function cleanProbe(page) {
+  await page.evaluate(async (NAME) => {
+    const { SyncRegistry } = await import('/modules/omnipresence/scripts/sync-registry.js');
+    for (const a of game.actors.filter(a => a.name.startsWith(NAME))) await SyncRegistry.unenroll(a);
+  }, NAME);
+  await sweepProbes(page, NAME);
+}
+
 test.beforeAll(async () => {
   browser = await chromium.launch();
   gmContext = await browser.newContext();
   gmPage = await gmContext.newPage();
   await loginToFoundry(gmPage, 'Gamemaster');
-  await sweepProbes(gmPage, NAME);
+  await cleanProbe(gmPage);
 });
 test.afterAll(async () => {
-  await sweepProbes(gmPage, NAME);
+  await cleanProbe(gmPage);
   await gmContext?.close();
   await browser?.close();
 });
