@@ -1,6 +1,7 @@
 import { SyncEngine } from './sync-engine.js';
 import { MacroSync } from './macro-sync.js';
 import { JournalSync } from './journal-sync.js';
+import { LinkStore } from './cross/link-store.js';
 import { HIDDEN_PACK_OWNERSHIP, ownershipExposesPlayers } from './security-logic.js';
 
 /**
@@ -10,7 +11,7 @@ import { HIDDEN_PACK_OWNERSHIP, ownershipExposesPlayers } from './security-logic
  * API to pull their own content.
  */
 export function omnipresencePacks() {
-  return [SyncEngine.PACK_ID, MacroSync.PACK_ID, JournalSync.PACK_ID]
+  return [SyncEngine.PACK_ID, MacroSync.PACK_ID, JournalSync.PACK_ID, LinkStore.PACK_ID]
     .map(id => game.packs.get(id))
     .filter(Boolean);
 }

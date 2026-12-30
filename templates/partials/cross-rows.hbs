@@ -1,0 +1,16 @@
+<ul class="omnipresence-cross-rows">
+  {{#each rows}}
+  <li data-row="{{this.id}}" class="{{#if this.bothSides}}both-sides{{/if}}">
+    <label><input type="checkbox" data-tick="{{this.id}}" {{#if this.ticked}}checked{{/if}}> <strong>{{this.label}}</strong> <span class="notes">{{#if this.levelText}}{{this.levelText}}{{#if this.levelAlso}} {{this.levelAlso}}{{/if}}{{else}}{{this.detail}}{{/if}}</span></label>
+    <span class="omnipresence-cross-tag">{{this.tag}}</span>
+    {{#if this.editable}}<input type="number" data-value="{{this.id}}" value="{{this.value}}" step="any">{{/if}}
+    {{#if this.isGained}}
+    <select data-create-as="{{this.id}}">
+      <option value="">{{localize "OMNIPRESENCE.cross.crossing.standIn"}}</option>
+      {{#each this.realItems}}<option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>{{/each}}
+    </select>
+    {{/if}}
+    <a data-action="dismiss" data-row="{{this.id}}" title="{{localize "OMNIPRESENCE.cross.crossing.dismissHint"}}"><i class="fas fa-ban"></i> {{localize "OMNIPRESENCE.cross.crossing.dismiss"}}</a>
+  </li>
+  {{/each}}
+</ul>

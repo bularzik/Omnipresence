@@ -28,6 +28,22 @@ export class Bindings {
   // queue that serializes read-modify-write so parallel pushes (Force Sync
   // All) never drop each other's binding.
   static _pending = {};
+
+  // Guards other layers register (the cross-system links do): fn(omniId) -> true
+  // forbids binding that id automatically. bindings.js knows nothing about who
+  // registers; a guard that throws forbids (fail closed).
+  static _guards = [];
+
+  static registerBindGuard(fn) {
+    this._guards.push(fn);
+  }
+
+  /** Whether a registered guard forbids auto-binding `omniId`. Link flows and GM imports bind directly and never ask. */
+  static _forbidsAutoBind(omniId) {
+    return this._guards.some(guard => {
+      try { return !!guard(omniId); } catch (err) { console.error('Omnipresence | bind guard failed, refusing', err); return true; }
+    });
+  }
   static _writes = Promise.resolve();
 
   static register() {
@@ -109,6 +125,25 @@ export class Bindings {
     return run;
   }
 
+  /**
+   * GM only: drop the binding of an id the caller generated itself (a failed
+   * or claimed cross-system creation). Runs in the same serialized queue as
+   * every other binding write, so a bind queued around it is never lost.
+   * A no-op when the id is not bound.
+   */
+  static unbind(omniId) {
+    if (!game.user.isGM || !omniId) return Promise.resolve();
+    const run = this._writes.then(async () => {
+      delete this._pending[omniId];
+      const all = { ...(game.settings.get('omnipresence', this.SETTING) ?? {}) };
+      if (!(omniId in all)) return;
+      delete all[omniId];
+      await game.settings.set('omnipresence', this.SETTING, all);
+    });
+    this._writes = run.catch(err => console.error('Omnipresence | binding removal failed', err));
+    return run;
+  }
+
   /** Bind `doc` as the owner of its omni id here (a GM import, or a new enrollment's first push). */
   static bind(doc) {
     const omniId = doc.getFlag('omnipresence', 'id');
@@ -145,7 +180,8 @@ export class Bindings {
       docOwner: owns ? { name: user.name, isGM: user.isGM } : null,
       selected: !!user && SyncRegistry.isDocSelected(user.id, isActor ? 'actor' : 'journal', omniId),
       enrolled: SyncRegistry.isEnrolled(doc),
-      otherCarrier: this._carriers().some(c => c.omniId === omniId && !(c.type === doc.documentName && c.id === doc.id))
+      otherCarrier: this._carriers().some(c => c.omniId === omniId && !(c.type === doc.documentName && c.id === doc.id)),
+      forbidden: this._forbidsAutoBind(omniId)
     });
     if (!ok) return false;
     await this.bind(doc);
@@ -193,7 +229,8 @@ export class Bindings {
     const others = this._carriers().filter(c => c.omniId === omniId && !(c.type === doc.documentName && c.id === doc.id));
     const decision = decidePushBinding({
       binding: this.get(omniId), docType: doc.documentName, docId: doc.id, copyExists,
-      otherCarrier: others.length > 0
+      otherCarrier: others.length > 0,
+      forbidden: this._forbidsAutoBind(omniId)
     });
     if (decision === 'proceed') return true;
     if (decision === 'bind') {
@@ -203,7 +240,8 @@ export class Bindings {
     if (await this.adopt(doc)) return true;
     const record = pushRefusalRecord({
       omniId, bound: !!this.get(omniId), copyExists,
-      doc: { type: doc.documentName, id: doc.id }, others
+      doc: { type: doc.documentName, id: doc.id }, others,
+      forbidden: this._forbidsAutoBind(omniId)
     });
     if (record) await this._recordDuplicate(omniId, record);
     console.warn(
@@ -278,7 +316,7 @@ export class Bindings {
    */
   static async build() {
     if (game.settings.get('omnipresence', this.BUILT)) return false;
-    const { bindings, duplicates } = buildBindings(this._carriers());
+    const { bindings, duplicates } = buildBindings(this._carriers(), id => this._forbidsAutoBind(id));
     const existing = game.settings.get('omnipresence', this.SETTING) ?? {};
     const fresh = Object.fromEntries(Object.entries(bindings).filter(([k]) => !(k in existing)));
     await this._write(fresh);
@@ -466,7 +504,16 @@ export class Bindings {
     if (!game.user.isGM) return;
     const recorded = game.settings.get('omnipresence', this.DUPLICATES) ?? {};
     if (!Object.keys(recorded).length) return;
-    const { bind, remaining } = resolveDuplicateBindings(recorded, this._carriers());
+    // A referenced id is never bound here; the scan only decides the SharedCopy marker on its row.
+    let withCopy = null;
+    if (Object.keys(recorded).some(id => this._forbidsAutoBind(id))) {
+      try { withCopy = await this._sharedCopyIds(); } catch (err) {
+        console.error('Omnipresence | shared-copy scan failed; referenced rows show no shared-copy marker', err);
+      }
+    }
+    const { bind, remaining } = resolveDuplicateBindings(
+      recorded, this._carriers(), id => this._forbidsAutoBind(id), id => !!withCopy?.has(id)
+    );
     await this._write(bind);
     await game.settings.set('omnipresence', this.DUPLICATES, remaining);
     for (const [omniId, target] of Object.entries(bind)) await this._readmit(omniId, target);
@@ -492,6 +539,8 @@ export class Bindings {
       return {
         omniId,
         sharedCopy: docs.some(d => d.type === 'SharedCopy'),
+        // The id belongs to a linked cross-system pair: handing it to the wrong document breaks the link.
+        linkedPair: this._forbidsAutoBind(omniId),
         docs: docs.map(({ type, id }) => {
           if (type === 'SharedCopy') return { type: i18n('sharedCopy'), name: i18n('sharedCopyName') };
           const i = local.findIndex(l => l.type === type && l.id === id);

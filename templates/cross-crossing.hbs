@@ -1,0 +1,32 @@
+<section class="omnipresence-cross-crossing">
+  {{#unless linked}}
+  <p class="notes">{{localize "OMNIPRESENCE.cross.crossing.notLinked"}}</p>
+  {{else if blocked}}
+  <p>{{localize "OMNIPRESENCE.cross.crossing.blocked"}}</p>
+  <button type="button" data-action="openDashboard"><i class="fas fa-link"></i> {{localize "OMNIPRESENCE.cross.crossing.openDashboard"}}</button>
+  {{else if stale}}
+  <p class="notes">{{localize "OMNIPRESENCE.cross.crossing.stale" world=otherWorld}}</p>
+  {{else}}
+  <p class="notes">{{localize "OMNIPRESENCE.cross.crossing.intro" system=otherSystem world=otherWorld}}</p>
+  {{#if progression.length}}
+  <h3 class="omnipresence-section">{{localize "OMNIPRESENCE.cross.crossing.progression"}}</h3>
+  {{> "modules/omnipresence/templates/partials/cross-rows.hbs" rows=progression}}
+  {{/if}}
+  {{#if owed.length}}
+  <details class="omnipresence-cross-owed">
+    <summary>{{localize "OMNIPRESENCE.cross.crossing.owed"}} ({{owed.length}})</summary>
+    {{> "modules/omnipresence/templates/partials/cross-rows.hbs" rows=owed}}
+  </details>
+  {{/if}}
+  {{#if items.length}}
+  <h3 class="omnipresence-section">{{localize "OMNIPRESENCE.cross.crossing.items"}}</h3>
+  {{> "modules/omnipresence/templates/partials/cross-rows.hbs" rows=items}}
+  {{/if}}
+  <p class="notes">{{localize "OMNIPRESENCE.cross.crossing.leftAlone"}}</p>
+  <footer class="form-footer">
+    <button type="button" data-action="cancel">{{localize "OMNIPRESENCE.cross.crossing.cancel"}}</button>
+    <button type="button" data-action="apply"><i class="fas fa-check"></i> {{localize "OMNIPRESENCE.cross.crossing.apply"}} (<span class="count">{{count}}</span>)</button>
+    <button type="button" data-action="applyComplete"><i class="fas fa-flag"></i> {{localize "OMNIPRESENCE.cross.crossing.applyComplete"}}</button>
+  </footer>
+  {{/unless}}
+</section>

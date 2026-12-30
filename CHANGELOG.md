@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Linked characters across systems (dnd5e and Daggerheart, Foundry 14+).** A GM
+  can link a character to an analogue in another game system in a different
+  world, then bring changes across at deliberate, reviewed crossings: levels
+  (as owed level-ups), new spells, cards and features (as notes), and items and
+  currency, in either direction. Only ticked rows are applied; momentary state
+  (hit points, spell slots, hit dice, stress, hope, armor slots, conditions)
+  never crosses and nothing is ever removed from progression. Adds a hidden
+  "Omnipresence — Linked Characters" pack (restart the server once after
+  updating), a "Swap for a real item" action on stand-in items, an unlink
+  action and a sheet badge.
+
 ## [0.10.2] - 2026-11-29
 
 ### Fixed

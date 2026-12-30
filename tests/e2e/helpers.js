@@ -115,3 +115,37 @@ export async function sweepProbes(page, prefix) {
     }
   }, prefix);
 }
+
+/**
+ * Make `worldId` the server's active world, from a GM page. Only one world is
+ * active at a time, so a cross-system spec must switch: log in to whatever is
+ * active (if this page is not already in it), `game.shutDown()` back to the
+ * setup screen, launch the other world (no admin password on the dev server;
+ * the setup page must have been loaded for the POST to be accepted), and wait
+ * for the status endpoint. The caller logs in again afterwards.
+ */
+export async function switchWorld(page, worldId) {
+  const status = async () => (await fetch(`${FOUNDRY_URL}/api/status`)).json();
+  const before = await status();
+  if (before.active && before.world === worldId) return;
+  if (before.active) {
+    const inGame = await page.evaluate(() => !!window.game?.ready).catch(() => false);
+    if (!inGame || (await page.evaluate(() => game.world.id)) !== before.world) await loginToFoundry(page, 'Gamemaster');
+    await page.evaluate(() => game.shutDown()).catch(() => {});
+    const deadline = Date.now() + 30_000;
+    while ((await status()).active && Date.now() < deadline) await new Promise(r => setTimeout(r, 500));
+  }
+  await page.goto(`${FOUNDRY_URL}/setup`);
+  await page.waitForLoadState('load');
+  await page.evaluate(async (world) => {
+    await fetch('/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'launchWorld', world }) });
+  }, worldId);
+  const deadline = Date.now() + 60_000;
+  let now = await status();
+  while (!(now.active && now.world === worldId) && Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 500));
+    now = await status();
+  }
+  if (!(now.active && now.world === worldId)) throw new Error(`world ${worldId} did not become active`);
+}
