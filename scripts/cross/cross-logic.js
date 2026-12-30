@@ -181,9 +181,10 @@ export function buildCrossingRows({ record, from, destSnapshot, rules, rule = 't
       rows.push({
         id: 'level', group: 'progression', kind: 'level',
         label: String(source.level),
-        detail: `${credited} → ${source.level}${carry > 0 ? ` (${carry} carried over)` : ''}`,
+        // With no new level (a carry converting on its own) there is no "from → to" to show.
+        detail: `${gain > 0 ? `${credited} → ${source.level}` : source.level}${carry > 0 ? ` (${carry} carried over)` : ''}`,
         ticked: true, bothSides: false, suggested, sourceItemId: null, destItemId: null,
-        creditedLevel: credited, sourceLevel: source.level, ratio, carry, available, room,
+        creditedLevel: credited, sourceLevel: source.level, gain, ratio, carry, available, room,
         destGain: Math.max(0, (destSnapshot?.level ?? 0) - (bTo?.level ?? 0))
       });
     }
@@ -314,8 +315,10 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
     switch (row.kind) {
       case 'level': {
         bFrom.level = source.level;
-        // creditedLevel means "levels seen", whatever the rule.
-        r.sides[from].creditedLevel = row.sourceLevel;
+        // creditedLevel means "levels seen or owed", whatever the rule. It never
+        // goes down: a side that has not yet taken levels it is owed sits below
+        // its credited level, and a carry-only row must not erase that debt.
+        r.sides[from].creditedLevel = Math.max(r.sides[from].creditedLevel ?? 0, row.sourceLevel);
         if (levelRuleOf(rule) !== 'perLevel') {
           r.sides[from].levelCarry = 0;
           if (a) r.sides[to].creditedLevel = (r.sides[to].creditedLevel ?? 0) + (Number(a.value) || 0);
@@ -387,9 +390,9 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
     if (appliedBy.has(row.id) || dismissedSet.has(row.id)) filed.delete(id);
     else if (row.group === 'owed') filed.add(id);
   }
-  // A filed id the source no longer has is gone for good.
-  const present = new Set((source.progression ?? []).map(p => p.id));
-  r.sides[from].owedFiled = [...filed].filter(id => present.has(id));
+  // Ids are kept even when missing from this snapshot: a stale publish from
+  // another world of the same system must not un-file an owed gain.
+  r.sides[from].owedFiled = [...filed];
   r.sides[from].levelSeen = source.level;
 
   if (complete) r.storyAt = to;

@@ -59,7 +59,8 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
         const side = key => game.i18n.localize(`OMNIPRESENCE.cross.crossing.side${key === 'home' ? 'Home' : 'Away'}`);
         const to = from === 'home' ? 'away' : 'home';
         out.levelText = game.i18n.format('OMNIPRESENCE.cross.crossing.levelLine', {
-          from: side(from), gain: row.sourceLevel - row.creditedLevel, was: row.creditedLevel, now: row.sourceLevel
+          from: side(from), gain: row.gain ?? Math.max(0, row.sourceLevel - row.creditedLevel),
+          was: Math.min(row.creditedLevel, row.sourceLevel), now: row.sourceLevel
         });
         if (row.carry > 0) {
           out.levelText += ' ' + game.i18n.format('OMNIPRESENCE.cross.crossing.levelCarry', { carry: row.carry, from: side(from) });

@@ -968,6 +968,43 @@ test('perLevel round trip: an odd carried level survives a grant to the carrying
   assert.equal(c.rec.sides.away.creditedLevel, 5);
 });
 
+test('perLevel: a crossing never lowers the source side\'s credited level while owed levels are untaken', () => {
+  // dnd5e 5 / Daggerheart 3; both level natively to 7 and 4.
+  let r = setLevel(setLevel(start(5, 3), 'home', 7), 'away', 4);
+  let c = crossing(r, 'home', 4, 1);
+  r = c.rec;
+  assert.equal(r.sides.home.creditedLevel, 7);
+  assert.equal(r.sides.away.creditedLevel, 5);
+  assert.equal(r.sides.away.levelCarry, 1);
+  // The Daggerheart player has not taken the owed level (still 4). Cross back: the carry alone converts.
+  c = crossing(r, 'away', 7, 2);
+  assert.equal(c.row.suggested, 2);
+  r = c.rec;
+  assert.equal(r.sides.home.creditedLevel, 9);
+  assert.equal(r.sides.away.creditedLevel, 5, 'the owed Daggerheart level is still owed');
+  assert.equal(owedLevels(r, 'away', 4), 1);
+  // The player now takes it (5): nothing new to cross, so no row and no phantom levels.
+  r = setLevel(r, 'away', 5);
+  assert.equal(rowFor(r, 'away', 7), undefined);
+});
+
+test('perLevel: dismissing a carry-only row does not lower the credited level either', () => {
+  let r = setLevel(setLevel(start(5, 3), 'home', 7), 'away', 4);
+  r = crossing(r, 'home', 4, 1).rec;
+  const c = crossing(r, 'away', 7, 0, { dismiss: true });
+  assert.equal(c.rec.sides.away.creditedLevel, 5);
+  assert.equal(c.rec.sides.away.levelCarry, 0);
+});
+
+test('a level row never reports a negative gain', () => {
+  let r = setLevel(setLevel(start(5, 3), 'home', 7), 'away', 4);
+  r = crossing(r, 'home', 4, 1).rec;
+  const row = rowFor(r, 'away', 7);
+  assert.equal(row.gain, 0);
+  assert.equal(row.detail.startsWith('4'), true);
+  assert.equal(row.detail.includes('5 →'), false);
+});
+
 test('perLevel: a carry that converts to nothing has no row; one that reaches a whole level does', () => {
   let r = setLevel(start(5, 3), 'home', 6);
   r = crossing(r, 'home', 3, 0).rec;          // carry 1
@@ -1090,13 +1127,13 @@ test('switching perLevel -> target: the target suggestion is unchanged and apply
   assert.equal(next.sides.home.creditedLevel, 8);
 });
 
-test('a filed owed id the source no longer has is dropped when a crossing is applied', () => {
+test('a filed owed id missing from the current snapshot stays filed (a stale publish must not un-file it)', () => {
   const r = linked({
     base: { home: snap('dnd5e', 1), away: snap('daggerheart', 4) },
     cur: { home: snap('dnd5e', 3, { progression: [spellS('c1')] }), away: snap('daggerheart', 4) },
     credited: { home: 3, away: 4 }
   });
-  r.sides.home.owedFiled = ['c1', 'gone'];
+  r.sides.home.owedFiled = ['c1', 'elsewhere'];
   const after = settle(r, crossHome(r).rows);
-  assert.deepEqual(after.sides.home.owedFiled, ['c1']);
+  assert.deepEqual([...after.sides.home.owedFiled].sort((a, b) => a.localeCompare(b)), ['c1', 'elsewhere']);
 });
