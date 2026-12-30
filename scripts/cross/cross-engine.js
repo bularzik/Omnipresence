@@ -135,19 +135,51 @@ export class CrossEngine {
   }
 
   /** Load the index before the bindings are built, so the bind guard can answer. */
-  static async loadIndex({ attempts = 3, delayMs = 1000 } = {}) {
+  static async loadIndex({ attempts = 3, delayMs = 1000, background = true } = {}) {
     if (!LinkStore.pack) return;   // no links pack: the guard is inert, nothing to load
     // A failed read is retried a few times within this login (bounded: about
     // two seconds at most) before the bindings build has to run without it.
-    for (let attempt = 1; attempt <= attempts; attempt++) {
-      try {
-        await this.refreshIndex();
-        return;
-      } catch (err) {
-        console.error(`Omnipresence | link index load failed (attempt ${attempt} of ${attempts})`, err);
-        if (attempt < attempts) await new Promise(resolve => setTimeout(resolve, delayMs));
+    if (await this._tryLoad(attempts, delayMs)) return;
+    if (background) this._scheduleBackgroundRetry(5, 30000);
+  }
+
+  static _loading = null;
+  static _retryTimer = null;
+
+  /** Load the index up to `attempts` times; never overlaps another load in flight. Never throws. */
+  static _tryLoad(attempts, delayMs) {
+    if (this._loading) return this._loading;
+    this._loading = (async () => {
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        try {
+          await this.refreshIndex();
+          return true;
+        } catch (err) {
+          console.error(`Omnipresence | link index load failed (attempt ${attempt} of ${attempts})`, err);
+          if (attempt < attempts && delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
       }
-    }
+      return false;
+    })().finally(() => { this._loading = null; });
+    return this._loading;
+  }
+
+  /**
+   * After the login attempts failed: a few more tries in the background, a
+   * long pause apart, stopping at the first success. Independent of init (it
+   * applies wherever the links pack is present) and cancelled on unload.
+   */
+  static _scheduleBackgroundRetry(left, delayMs) {
+    if (left <= 0 || this._retryTimer) return;
+    this._retryTimer = setTimeout(async () => {
+      this._retryTimer = null;
+      try {
+        if (this.indexLoaded || !LinkStore.pack) return;
+        if (!(await this._tryLoad(1, 0))) this._scheduleBackgroundRetry(left - 1, delayMs);
+      } catch (err) {
+        console.error('Omnipresence | background link index retry failed', err);
+      }
+    }, delayMs);
   }
 
   static _watching = false;
@@ -318,6 +350,8 @@ export class CrossEngine {
   }
 
   static cancelPending() {
+    clearTimeout(this._retryTimer);
+    this._retryTimer = null;
     for (const t of this._timers.values()) clearTimeout(t);
     this._timers.clear();
   }
