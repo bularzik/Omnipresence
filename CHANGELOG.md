@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the feature changes there (no menus, screens or settings).
 
 ### Fixed
+- **Per level gained: a leftover carry is cleared when the other character is at
+  its maximum level.** It could otherwise sit on the record unoffered for good.
 - **A failed "Create linked character" now remembers your picks.** When creating
   the character failed before the link was saved, the class, subclass, ancestry
   and community you chose are kept on the pending character, so the create

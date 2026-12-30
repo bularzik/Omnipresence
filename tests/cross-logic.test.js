@@ -1231,3 +1231,37 @@ test('rememberPicks: keeps only named picks and overwrites older remembered ones
   const out = rememberPicks(rec, { className: 'Rogue', subclassName: null, origin: '', background: 'Noble' });
   assert.deepEqual(out.plan.picks, { className: 'Rogue', background: 'Noble' });
 });
+
+// ---------------------------------------------------------------- level rows: one meaning for 0, and carries at the maximum
+
+test('perLevel: a carry on the source is cleared when the destination has no room, whatever row is applied', () => {
+  const base = { home: snap('dnd5e', 5), away: snap('daggerheart', 10) };
+  const make = () => {
+    const r = linked({ base, cur: { home: snap('dnd5e', 5, { currencyGp: 50 }), away: base.away }, credited: { home: 5, away: 10 } });
+    r.sides.home.levelCarry = 1;
+    return r;
+  };
+  const cross = (r, extra = {}) => {
+    const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: base.away, rules, rule: PL });
+    assert.equal(rowOf(rows, 'level'), undefined);                       // no new gain, the carry converts to nothing: no level row
+    return applyCrossingToRecord({
+      record: r, from: 'home', rows, rule: PL, rules, applied: [{ rowId: 'currency', value: 50 }], dismissed: [],
+      destSnapshotAfter: base.away, complete: false, now: T2, ...extra
+    });
+  };
+  assert.equal(cross(make()).sides.home.levelCarry, 0);                  // destination at its maximum (Daggerheart 10)
+  // Dismissing counts as applying a row too.
+  const dismissed = cross(make(), { applied: [], dismissed: ['currency'] });
+  assert.equal(dismissed.sides.home.levelCarry, 0);
+  // With room left the carry is untouched, and so it is when nothing was applied at all.
+  const roomy = linked({ base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) }, cur: { home: snap('dnd5e', 5, { currencyGp: 50 }), away: snap('daggerheart', 4) }, credited: { home: 5, away: 4 } });
+  roomy.sides.home.levelCarry = 1;
+  const rows2 = buildCrossingRows({ record: roomy, from: 'home', destSnapshot: snap('daggerheart', 4), rules, rule: PL }).rows;
+  const kept = applyCrossingToRecord({ record: roomy, from: 'home', rows: rows2, rule: PL, rules, applied: [{ rowId: 'currency', value: 50 }], dismissed: [], destSnapshotAfter: snap('daggerheart', 4), complete: false, now: T2 });
+  assert.equal(kept.sides.home.levelCarry, 1);
+  const none = applyCrossingToRecord({ record: make(), from: 'home', rows: [], rule: PL, rules, applied: [], dismissed: [], destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.equal(none.sides.home.levelCarry, 1);
+  // The target rule is not touched by this.
+  const t = applyCrossingToRecord({ record: make(), from: 'home', rows: [], rule: 'target', rules, applied: [], dismissed: [], destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.equal(t.sides.home.levelCarry, 1);
+});

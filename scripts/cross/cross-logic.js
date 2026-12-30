@@ -290,7 +290,7 @@ export function buildCrossingRows({ record, from, destSnapshot, rules, rule = 't
  * destination really changed (destSnapshotBefore to destSnapshotAfter), so destination changes this crossing did not touch stay visible
  * to a crossing in the other direction.
  */
-export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotBefore, destSnapshotAfter, complete, now, rule = 'target' }) {
+export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotBefore, destSnapshotAfter, complete, now, rule = 'target', rules = null }) {
   const r = clone(record);
   const to = otherSide(from);
   const source = r.sides[from].snapshot;
@@ -394,6 +394,15 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
   // another world of the same system must not un-file an owed gain.
   r.sides[from].owedFiled = [...filed];
   r.sides[from].levelSeen = source.level;
+
+  // perLevel: a crossing from this side with a destination that has no room
+  // left (its system maximum) can never use a carry, so it is cleared whatever
+  // rows were applied or dismissed; otherwise a leftover carry would sit there
+  // unoffered for good.
+  if (levelRuleOf(rule) === 'perLevel' && rules && (appliedBy.size > 0 || dismissedSet.size > 0)) {
+    const room = roomFor({ record: r, to, rules, destLevel: after.level });
+    if (room <= 0) r.sides[from].levelCarry = 0;
+  }
 
   if (complete) r.storyAt = to;
   r.baselineAt = now;

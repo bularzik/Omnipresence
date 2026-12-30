@@ -746,7 +746,7 @@ export class CrossEngine {
       const latest = (await LinkStore.get(record.pairId)) ?? record;
       const next = applyCrossingToRecord({
         record: latest, from, rows, applied, dismissed: dismissIds, destSnapshotBefore, destSnapshotAfter,
-        complete: complete && !failure, now: new Date().toISOString(), rule
+        complete: complete && !failure, now: new Date().toISOString(), rule, rules
       });
       await LinkStore.save(next);
     });
