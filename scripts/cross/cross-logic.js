@@ -359,7 +359,7 @@ export function mergeRowState(previous, rows) {
 function canonical(v) {
   if (Array.isArray(v)) return v.map(canonical);
   if (v && typeof v === 'object') {
-    return Object.fromEntries(Object.keys(v).filter(k => k !== 'publishedAt').sort().map(k => [k, canonical(v[k])]));
+    return Object.fromEntries(Object.keys(v).filter(k => k !== 'publishedAt').sort((a, b) => a.localeCompare(b)).map(k => [k, canonical(v[k])]));
   }
   return v;
 }
