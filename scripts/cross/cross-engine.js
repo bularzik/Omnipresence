@@ -521,7 +521,7 @@ export class CrossEngine {
         // leftover the GM can delete).
         console.warn('Omnipresence | the link save failed and its state could not be read back; keeping the new character', saveError);
         throw Object.assign(
-          new Error(game.i18n.format('OMNIPRESENCE.cross.create.unconfirmed', { name: safeText(actor.name) })),
+          new Error(game.i18n.format('OMNIPRESENCE.cross.create.unconfirmed', { name: actor.name })),
           { omniUnconfirmed: true }
         );
       }
