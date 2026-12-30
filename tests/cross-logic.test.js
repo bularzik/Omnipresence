@@ -1265,3 +1265,49 @@ test('perLevel: a carry on the source is cleared when the destination has no roo
   const t = applyCrossingToRecord({ record: make(), from: 'home', rows: [], rule: 'target', rules, applied: [], dismissed: [], destSnapshotAfter: base.away, complete: false, now: T2 });
   assert.equal(t.sides.home.levelCarry, 1);
 });
+
+test('target: applying a level row with 0 when more was suggested keeps the levels for later', () => {
+  const r = setLevel(start(5, 3), 'home', 8);
+  const before = rowFor(r, 'home', 3, 'target');
+  assert.ok(before.suggested > 0);
+  const c = crossing(r, 'home', 3, 0, { rule: 'target' });
+  assert.equal(c.rec.sides.home.creditedLevel, 5);                         // not advanced
+  assert.equal(c.rec.sides.away.creditedLevel, 3);
+  assert.equal(c.rec.sides.home.levelCarry ?? 0, r.sides.home.levelCarry ?? 0);
+  assert.equal(c.rec.baseline.home.level, r.baseline.home.level);
+  assert.deepEqual(rowFor(c.rec, 'home', 3, 'target'), before);            // offered again, identical
+});
+
+test('target: applying 0 when nothing was suggested counts the levels, as before', () => {
+  const r = setLevel(start(5, 3), 'home', 6);
+  const before = rowFor(r, 'home', 3, 'target');
+  assert.equal(before.suggested, 0);                                       // the row exists only because the source gained a level
+  const c = crossing(r, 'home', 3, 0, { rule: 'target' });
+  assert.equal(c.rec.sides.home.creditedLevel, 6);
+  assert.equal(rowFor(c.rec, 'home', 3, 'target'), undefined);
+});
+
+test('target: a partial grant behaves as before, and dismiss discards', () => {
+  const r = setLevel(start(5, 3), 'home', 11);
+  const before = rowFor(r, 'home', 3, 'target');
+  assert.ok(before.suggested >= 2);
+  const c = crossing(r, 'home', 3, 1, { rule: 'target' });
+  assert.equal(c.rec.sides.home.creditedLevel, 11);
+  assert.equal(c.rec.sides.away.creditedLevel, 4);                         // 3 + 1
+  const d = crossing(r, 'home', 3, 0, { rule: 'target', dismiss: true });
+  assert.equal(d.rec.sides.home.creditedLevel, 11);
+  assert.equal(d.rec.sides.away.creditedLevel, 3);
+  assert.equal(rowFor(d.rec, 'home', 3, 'target'), undefined);
+});
+
+test('perLevel: a row whose carry converts to at least one level is offered again after applying 0', () => {
+  const r = setLevel(start(5, 3), 'home', 8);                              // 3 levels: worth 1 Daggerheart level, 1 over
+  const first = rowFor(r, 'home', 3);
+  assert.equal(first.suggested, 1);
+  const c = crossing(r, 'home', 3, 0);
+  const again = rowFor(c.rec, 'home', 3);
+  assert.equal(again.suggested, 1);                                        // the kept levels are offered again
+  assert.equal(c.rec.sides.home.levelCarry, 3);
+  // Dismiss discards under perLevel too.
+  assert.equal(rowFor(crossing(r, 'home', 3, 0, { dismiss: true }).rec, 'home', 3), undefined);
+});

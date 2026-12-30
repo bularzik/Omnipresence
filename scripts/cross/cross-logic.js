@@ -314,6 +314,11 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
 
     switch (row.kind) {
       case 'level': {
+        // Entering 0 on a row that suggested more means "keep for later", under
+        // both rules: nothing is counted and nothing else changes for the level,
+        // so the row is offered again at the next crossing. (perLevel keeps the
+        // levels in the carry through planLevelGrant below.) Dismiss discards.
+        if (a && levelRuleOf(rule) !== 'perLevel' && (Number(a.value) || 0) === 0 && (row.suggested ?? 0) > 0) break;
         bFrom.level = source.level;
         // creditedLevel means "levels seen or owed", whatever the rule. It never
         // goes down: a side that has not yet taken levels it is owed sits below

@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Entering 0 on a level row now means the same under both level rules.**
+  Applying a level row with 0 when it suggested levels keeps them for later (the
+  row is offered again at the next crossing), where the default "Match the
+  converted level" rule used to count them as taken; **Dismiss** discards them
+  under both rules. A row that suggested 0 (it exists only because the other
+  character gained a level) still counts the levels when applied.
 - **The linked-character id guard now also applies on Foundry 13 and unsupported
   systems.** A sync id that a linked-character record references can no longer
   be auto-bound by a document in a world where linked characters are
