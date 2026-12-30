@@ -1,0 +1,462 @@
+// Pure crossing logic for linked characters. No Foundry globals, no node: imports.
+
+const clone = v => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+
+/**
+ * The rule-computed proposal for the away character. `to` is the destination
+ * system; the pair rules already encode both directions, so it is not needed
+ * to compute the plan.
+ */
+export function buildLinkPlan({ snapshot, to, rules, overrides }) {
+  void to;
+  return {
+    level: rules.convertLevel(snapshot.level, snapshot.system),
+    scores: rules.convertScores(snapshot.scores, snapshot.system),
+    suggestions: rules.suggestPicks(snapshot.primary, snapshot.system, overrides ?? {}),
+    items: (snapshot.items ?? []).map(i => ({ id: i.id, name: i.name, kind: i.kind, quantity: i.quantity }))
+  };
+}
+
+export function createPairRecord({ pairId, now, home, awaySystem, plan, excludedItemIds }) {
+  return {
+    pairId,
+    status: 'pending',
+    createdAt: now,
+    storyAt: 'home',
+    sides: {
+      home: {
+        system: home.system, omniId: home.omniId, worldId: home.worldId, worldTitle: home.worldTitle,
+        ownerName: home.ownerName ?? null,
+        snapshot: clone(home.snapshot), publishedAt: now, creditedLevel: home.snapshot.level
+      },
+      away: {
+        system: awaySystem, omniId: null, worldId: null, worldTitle: null, ownerName: null,
+        snapshot: null, publishedAt: null, creditedLevel: plan.level
+      }
+    },
+    plan: { ...clone(plan), excludedItemIds: [...(excludedItemIds ?? [])] },
+    itemMap: [],
+    baseline: null,
+    baselineAt: null
+  };
+}
+
+export function completeLink(record, { awayOmniId, worldId, worldTitle, awaySnapshot, itemMap, picks, now }) {
+  const r = clone(record);
+  r.status = 'linked';
+  r.storyAt = 'away';
+  r.sides.away = {
+    ...r.sides.away,
+    omniId: awayOmniId, worldId, worldTitle,
+    snapshot: clone(awaySnapshot), publishedAt: now
+  };
+  r.plan.picks = clone(picks);
+  r.baseline = { home: clone(r.sides.home.snapshot), away: clone(awaySnapshot) };
+  r.baselineAt = now;
+  r.itemMap = [
+    ...clone(itemMap ?? []),
+    ...(r.plan.excludedItemIds ?? []).map(id => ({ home: id, away: null }))
+  ];
+  return r;
+}
+
+export function sideOf(record, omniId) {
+  if (!omniId) return null;
+  if (record?.sides?.home?.omniId === omniId) return 'home';
+  if (record?.sides?.away?.omniId === omniId) return 'away';
+  return null;
+}
+
+/**
+ * The side of `record` that `omniId` is in a world running `systemId`: the id
+ * must match AND that side must belong to that system. The links pack is shared
+ * by every system, so an id match alone proves nothing.
+ */
+export function sideInSystem(record, omniId, systemId) {
+  const side = sideOf(record, omniId);
+  return side && record.sides[side].system === systemId ? side : null;
+}
+
+export function owedLevels(record, side, currentLevel) {
+  return Math.max(0, (record?.sides?.[side]?.creditedLevel ?? 0) - (Number(currentLevel) || 0));
+}
+
+// ---------------------------------------------------------------- crossing rows
+
+const otherSide = side => (side === 'home' ? 'away' : 'home');
+const qtyOf = item => (item?.quantity ?? 1);
+const byId = (list, id) => (list ?? []).find(i => i.id === id) ?? null;
+
+/** The item map entry that has `id` on the `side` side, or null. */
+function entryFor(itemMap, side, id) {
+  return (itemMap ?? []).find(e => e[side] === id) ?? null;
+}
+
+/**
+ * Rows for a crossing from `from` to the other side. The destination is the
+ * other side; `destSnapshot` is its current state read live.
+ *
+ * `stale` means there is nothing to bring: the record is not linked, the source
+ * has no snapshot, or the source has not published since the baseline last
+ * advanced and no rows are left over. Rows the GM left unticked at an earlier
+ * crossing are kept even when the source has not published again.
+ */
+export function buildCrossingRows({ record, from, destSnapshot, rules }) {
+  const stale = { rows: [], stale: true };
+  const to = otherSide(from);
+  const source = record?.sides?.[from]?.snapshot;
+  if (record?.status !== 'linked' || !source || !record.baseline) return stale;
+
+  const bFrom = record.baseline[from];
+  const bTo = record.baseline[to];
+  const unpublished = !(record.sides[from].publishedAt > record.baselineAt);
+  const map = record.itemMap ?? [];
+  const rows = [];
+
+  // ---- level
+  const credited = record.sides[from].creditedLevel ?? 0;
+  if (source.level - credited > 0) {
+    const levels = Math.max(0, rules.convertLevel(source.level, record.sides[from].system) - (record.sides[to].creditedLevel ?? 0));
+    rows.push({
+      id: 'level', group: 'progression', kind: 'level',
+      label: String(source.level), detail: `${credited} → ${source.level}`,
+      ticked: true, bothSides: false, suggested: levels, sourceItemId: null, destItemId: null,
+      creditedLevel: credited, sourceLevel: source.level,
+      // Both sides gained: the destination's own gain since the baseline, shown beside the source's.
+      destGain: Math.max(0, (destSnapshot?.level ?? 0) - (bTo?.level ?? 0))
+    });
+  }
+
+  // ---- progression with no counterpart (notes)
+  const known = new Set((bFrom.progression ?? []).map(p => p.id));
+  const owed = (bFrom.level ?? 0) < credited;
+  for (const p of source.progression ?? []) {
+    if (known.has(p.id)) continue;
+    rows.push({
+      id: `note:${p.id}`, group: owed ? 'owed' : 'progression', kind: 'note',
+      label: p.name, detail: p.kind, ticked: !owed, bothSides: false,
+      suggested: null, sourceItemId: null, destItemId: null
+    });
+  }
+
+  // ---- items
+  // "Changed on both sides": the counterpart was deleted by hand, or its
+  // quantity moved since the baseline.
+  const bothSidesFor = destId => {
+    const now = byId(destSnapshot?.items, destId);
+    if (!now) return true;
+    const was = byId(bTo?.items, destId);
+    return !!was && qtyOf(now) !== qtyOf(was);
+  };
+
+  for (const s of source.items ?? []) {
+    const entry = entryFor(map, from, s.id);
+    const inBaseline = byId(bFrom.items, s.id);
+    if (!inBaseline) {
+      if (entry) continue;   // mapped already (a stand-in from the other side) or dismissed
+      rows.push({
+        id: `gained:${s.id}`, group: 'items', kind: 'itemGained',
+        label: s.name, detail: `× ${qtyOf(s)}`, ticked: true, bothSides: false,
+        suggested: qtyOf(s), sourceItemId: s.id, destItemId: null
+      });
+      continue;
+    }
+    if (qtyOf(s) === qtyOf(inBaseline)) continue;
+    if (!entry || entry[to] == null) continue;   // dismissed or never paired
+    const destId = entry[to];
+    const destWas = byId(bTo?.items, destId) ?? byId(destSnapshot?.items, destId);
+    const suggested = Math.max(0, qtyOf(destWas) + (qtyOf(s) - qtyOf(inBaseline)));
+    const both = bothSidesFor(destId);
+    rows.push({
+      id: `qty:${s.id}`, group: 'items', kind: 'itemQuantity',
+      label: s.name, detail: `${qtyOf(inBaseline)} → ${qtyOf(s)}`, ticked: !both, bothSides: both,
+      suggested, sourceItemId: s.id, destItemId: destId
+    });
+  }
+  for (const b of bFrom.items ?? []) {
+    if (byId(source.items, b.id)) continue;
+    const entry = entryFor(map, from, b.id);
+    if (!entry || entry[to] == null) continue;
+    const both = bothSidesFor(entry[to]);
+    rows.push({
+      id: `lost:${b.id}`, group: 'items', kind: 'itemLost',
+      label: b.name, detail: '', ticked: !both, bothSides: both,
+      suggested: 0, sourceItemId: b.id, destItemId: entry[to]
+    });
+  }
+
+  // ---- currency
+  const delta = Math.round(((source.currencyGp ?? 0) - (bFrom.currencyGp ?? 0)) * 100) / 100;
+  if (delta !== 0) {
+    rows.push({
+      id: 'currency', group: 'items', kind: 'currency',
+      label: 'gp', detail: `${delta > 0 ? '+' : ''}${delta}`, ticked: true, bothSides: false,
+      suggested: delta, sourceItemId: null, destItemId: null
+    });
+  }
+
+  if (unpublished && rows.length === 0) return stale;
+  return { rows, stale: false };
+}
+
+// ---------------------------------------------------------------- baseline advance
+
+/**
+ * Advance the baseline for the rows the GM applied or dismissed and nothing
+ * else, so every other row is offered again by buildCrossingRows.
+ *
+ * applied: [{ rowId, value, destItemId }]   dismissed: [rowId]
+ * The source baseline moves to the source's current value for each such row.
+ * The destination baseline moves only for the items touched (to what the
+ * destination looks like after the write) and, for currency, by the amount the
+ * destination really changed (destSnapshotBefore to destSnapshotAfter), so destination changes this crossing did not touch stay visible
+ * to a crossing in the other direction.
+ */
+export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotBefore, destSnapshotAfter, complete, now }) {
+  const r = clone(record);
+  const to = otherSide(from);
+  const source = r.sides[from].snapshot;
+  const bFrom = r.baseline[from];
+  const bTo = r.baseline[to];
+  const after = destSnapshotAfter ?? {};
+
+  const appliedBy = new Map((applied ?? []).map(a => [a.rowId, a]));
+  const dismissedSet = new Set(dismissed ?? []);
+  const setItem = (snapshot, item) => {
+    snapshot.items ??= [];
+    const i = snapshot.items.findIndex(x => x.id === item.id);
+    if (i === -1) snapshot.items.push(clone(item)); else snapshot.items[i] = clone(item);
+  };
+  const dropItem = (snapshot, id) => { snapshot.items = (snapshot.items ?? []).filter(x => x.id !== id); };
+
+  for (const row of rows ?? []) {
+    const a = appliedBy.get(row.id);
+    const handled = a || dismissedSet.has(row.id);
+    if (!handled) continue;
+
+    switch (row.kind) {
+      case 'level':
+        bFrom.level = source.level;
+        if (a) r.sides[to].creditedLevel = (r.sides[to].creditedLevel ?? 0) + (Number(a.value) || 0);
+        r.sides[from].creditedLevel = source.level;
+        break;
+      case 'note': {
+        const id = row.id.slice('note:'.length);
+        const entry = (source.progression ?? []).find(p => p.id === id);
+        bFrom.progression ??= [];
+        if (entry && !bFrom.progression.some(p => p.id === id)) bFrom.progression.push(clone(entry));
+        break;
+      }
+      case 'itemGained': {
+        const s = byId(source.items, row.sourceItemId);
+        if (s) setItem(bFrom, s);
+        if (a) {
+          r.itemMap.push({ [from]: row.sourceItemId, [to]: a.destItemId ?? null });
+          const d = byId(after.items, a.destItemId);
+          if (d) setItem(bTo, d);
+        } else {
+          r.itemMap.push({ [from]: row.sourceItemId, [to]: null });
+        }
+        break;
+      }
+      case 'itemQuantity': {
+        const s = byId(source.items, row.sourceItemId);
+        if (s) setItem(bFrom, s);
+        if (a) {
+          const d = byId(after.items, row.destItemId);
+          if (d) setItem(bTo, d);
+        }
+        break;
+      }
+      case 'itemLost':
+        dropItem(bFrom, row.sourceItemId);
+        if (a) dropItem(bTo, row.destItemId);
+        break;
+      case 'currency':
+        bFrom.currencyGp = source.currencyGp;
+        if (a) {
+          // Advance by what the destination really changed (rounding and clamping
+          // at zero can make that differ from the request), so nothing echoes back.
+          const real = destSnapshotBefore && after.currencyGp != null
+            ? after.currencyGp - (destSnapshotBefore.currencyGp ?? 0)
+            : (Number(a.value) || 0);
+          bTo.currencyGp = Math.round(((bTo.currencyGp ?? 0) + real) * 100) / 100;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (complete) r.storyAt = to;
+  r.baselineAt = now;
+  return r;
+}
+
+// ---------------------------------------------------------------- link start decision
+
+/**
+ * What startLink may do with an actor's sync id. A player can stamp any id on
+ * an actor they own, so an id the actor already carried is never bound
+ * directly:
+ *   'mint'      no id yet: generate one and bind it (the only direct bind)
+ *   'refuse'    a pair record already references this id (bound or not)
+ *   'proceed'   the id is already bound to this very actor
+ *   'authorize' the id is carried but not bound to this actor: the engine must
+ *               pass the existing push check, and refuse the link if it fails
+ */
+export function decideLinkStart({ carriedId, boundToActor, existingRecord }) {
+  if (!carriedId) return 'mint';
+  if (existingRecord) return 'refuse';
+  return boundToActor ? 'proceed' : 'authorize';
+}
+
+// ---------------------------------------------------------------- untrusted text
+
+const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/**
+ * Text that came from a player-editable name (actors, items, worlds,
+ * progression) or from another world, made safe to put into HTML or enriched
+ * content. Markup is escaped. Foundry's enrichers ([[/r ...]], @UUID[...],
+ * @Embed[...]) run over the DECODED text, so entity-encoding their brackets
+ * does nothing: an invisible word joiner (U+2060) after every `[` and `@`
+ * breaks the patterns instead, and survives HTML decoding.
+ */
+export function safeText(value) {
+  return String(value ?? '')
+    .replace(/[[@]/g, c => `${c}\u2060`)
+    .replace(/[&<>"']/g, c => ENTITIES[c]);
+}
+
+/**
+ * The pending level a Daggerheart-style sheet should hold after owed levels
+ * are credited: the larger of what is already pending and the credit, and
+ * only when it is above the current level. null = nothing to write.
+ */
+export function nextPendingLevel({ current, changed, credited }) {
+  const target = Math.max(Number(changed) || 0, Number(credited) || 0);
+  return target > (Number(current) || 0) ? target : null;
+}
+
+/**
+ * Carry the crossing screen's per-row state (ticks, edited values, "create as"
+ * choices) across a re-render. Rows still present keep what the GM set, new
+ * rows get their defaults, rows that vanished are dropped.
+ */
+export function mergeRowState(previous, rows) {
+  const prev = previous ?? {};
+  const out = { ticked: {}, values: {}, createAs: {} };
+  for (const row of rows ?? []) {
+    out.ticked[row.id] = prev.ticked && row.id in prev.ticked ? !!prev.ticked[row.id] : !!row.ticked;
+    if (prev.values && row.id in prev.values) out.values[row.id] = prev.values[row.id];
+    else if (row.suggested !== null && row.suggested !== undefined) out.values[row.id] = row.suggested;
+    if (prev.createAs && row.id in prev.createAs) out.createAs[row.id] = prev.createAs[row.id];
+  }
+  return out;
+}
+
+function canonical(v) {
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.keys(v).filter(k => k !== 'publishedAt').sort((a, b) => a.localeCompare(b)).map(k => [k, canonical(v[k])]));
+  }
+  return v;
+}
+
+/** Whether `current` differs from the stored snapshot (key order and publishedAt ignored; a missing one counts as changed). */
+export function snapshotChanged(current, stored) {
+  if (!current && !stored) return false;
+  if (!current || !stored) return true;
+  return JSON.stringify(canonical(current)) !== JSON.stringify(canonical(stored));
+}
+
+/**
+ * The pending records a world running `systemId` can offer: pending, aimed at
+ * this system, and with enough data to show. One unusable record never hides
+ * the others.
+ */
+export function pendingEntries(records, systemId) {
+  const out = [];
+  for (const r of records ?? []) {
+    if (!r || r.status !== 'pending' || r.sides?.away?.system !== systemId) continue;
+    const name = r.sides?.home?.snapshot?.name;
+    if (typeof name !== 'string' || !name || typeof r.sides.home.system !== 'string') continue;
+    out.push({ pairId: r.pairId, name, fromSystem: r.sides.home.system, level: r.plan?.level ?? null });
+  }
+  return out;
+}
+
+/**
+ * The subclass the create screen starts on: only a remembered pick for this
+ * character that belongs to the chosen class; otherwise null ("Pick one").
+ * A subclass is never guessed.
+ */
+export function initialSubclass({ remembered, subclasses, className }) {
+  if (!remembered || !className) return null;
+  const norm = v => String(v ?? '').trim().toLowerCase();
+  const hit = (subclasses ?? []).find(s => s.className === className && norm(s.name) === norm(remembered));
+  return hit ? hit.name : null;
+}
+
+/**
+ * What a linked sheet's badge says, as { key, data } parts for the caller to
+ * localize: pending, or linked + where the story is + owed level-ups.
+ */
+export function badgeParts({ record, side, currentLevel }) {
+  const other = record.sides[side === 'home' ? 'away' : 'home'];
+  if (record.status === 'pending') return [{ key: 'pending', data: { system: other.system } }];
+  const parts = [
+    { key: 'linked', data: { system: other.system, world: other.worldTitle ?? '?' } },
+    record.storyAt === side ? { key: 'storyHere', data: {} } : { key: 'storyThere', data: { system: other.system } }
+  ];
+  const owed = owedLevels(record, side, currentLevel);
+  if (owed > 0) parts.push({ key: 'owed', data: { count: owed } });
+  return parts;
+}
+
+/**
+ * After createAway's record save: keep the character when the save resolved,
+ * or when it threw but a re-read shows the record linked to this very
+ * character (the write landed). Otherwise it is discarded. Never discard a
+ * character a saved record points at.
+ */
+export function awayCreationOutcome({ saveResolved, record, omniId }) {
+  if (saveResolved) return 'keep';
+  if (omniId && record?.status === 'linked' && record.sides?.away?.omniId === omniId) return 'keep';
+  return 'discard';
+}
+
+/**
+ * May the module refuse to auto-bind this sync id? True for an id any pair
+ * record references (either side, any system), and, failing closed, for every
+ * id until the index of records has loaded. Inert where the feature is not
+ * available (Foundry 13, unsupported system).
+ */
+export function forbidsAutoBind({ available, indexLoaded, referenced }) {
+  if (!available) return false;
+  return !indexLoaded || !!referenced;
+}
+
+/**
+ * May a linked side be published right now? `syncAction` is the same-system
+ * sync decision for the actor (decideSyncAction), null when it is not enrolled
+ * in same-system sync, and 'unknown' when it could not be determined. A pull
+ * or conflict still owed means the local copy is not the newest state of the
+ * character, so publishing it would overwrite a newer snapshot.
+ */
+export function mayPublishSide({ syncAction }) {
+  if (syncAction == null) return true;
+  return syncAction === 'none' || syncAction === 'push';
+}
+
+/**
+ * What a confirmed Decline may do, judged from the record as re-read INSIDE
+ * the write queue: 'remove' only while it is still pending; 'created' when a
+ * queued createAway has linked it meanwhile (never delete a linked record);
+ * 'gone' when it no longer exists.
+ */
+export function pendingDeclineOutcome(record) {
+  if (!record) return 'gone';
+  return record.status === 'pending' ? 'remove' : 'created';
+}

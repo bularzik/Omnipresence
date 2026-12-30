@@ -13,10 +13,15 @@ import { FolderDirectory } from './scripts/folder-directory.js';
 import { drainPendingMerges } from './scripts/link-actor.js';
 import { unlockPacks, hidePacksFromPlayers } from './scripts/pack-ownership.js';
 import { Bindings } from './scripts/bindings.js';
+import { CrossEngine } from './scripts/cross/cross-engine.js';
+import { registerCrossBadge } from './scripts/cross/badge.js';
+import { resolveOwningActor } from './scripts/sync-logic.js';
 
 Hooks.once('init', () => {
   SyncRegistry.register();
   Bindings.register();
+  CrossEngine.registerSettings();
+  registerCrossBadge();
   MacroSync.registerSettings();
 
   game.settings.registerMenu('omnipresence', 'dashboard', {
@@ -45,6 +50,13 @@ Hooks.once('ready', async () => {
       await hidePacksFromPlayers();
     } catch (err) {
       console.error('Omnipresence | pack ownership check failed', err);
+    }
+    // The cross-system index must be loaded first: the bind guard refuses every
+    // auto-bind until it can say which ids a pair record references.
+    try {
+      await CrossEngine.loadIndex();
+    } catch (err) {
+      console.error('Omnipresence | link index failed to load; auto-binding stays refused', err);
     }
     try {
       // Active GM: bind each shared copy to its local document (built from
@@ -75,10 +87,32 @@ Hooks.once('ready', async () => {
     console.error('Omnipresence | pending merge drain failed', err);
   }
 
+  // Cross-system links: a no-op unless this is Foundry 14+ on a supported system.
+  try {
+    await CrossEngine.init();
+  } catch (err) {
+    console.error('Omnipresence | cross-system setup failed', err);
+  }
+
   const proceed = await Onboarding.ensureOnboarded();
   if (proceed) {
-    await runLoginReconcile();
+    try {
+      await runLoginReconcile();
+    } catch (err) {
+      console.error('Omnipresence | login reconcile failed', err);
+    }
   }
+
+  // Publish linked sides only now: the reconcile above may have pulled newer
+  // same-system state, and its failure must not stop this.
+  try {
+    await CrossEngine.publishStale();
+  } catch (err) {
+    console.error('Omnipresence | refreshing published state failed', err);
+  }
+
+  // A linked character waiting to be created in this world (not awaited: it is a prompt).
+  CrossEngine.offerPending().catch(err => console.error('Omnipresence | pending link offer failed', err));
 
   // Phase 2 of login link rewriting: every enrolled doc now exists locally
   // (imports above are done), so canonical omnipresence ids that could not
@@ -103,6 +137,7 @@ Hooks.once('ready', async () => {
     JournalSync.cancelPending();
     MacroSync.cancelPending();
     FolderSync.cancelPending();
+    CrossEngine.cancelPending();
   });
 });
 
@@ -161,6 +196,22 @@ for (const hook of ['createItem', 'deleteItem', 'createActiveEffect', 'deleteAct
 }
 for (const hook of ['updateItem', 'updateActiveEffect']) {
   Hooks.on(hook, onEmbeddedUpdate);
+}
+
+// Cross-system links publish a side's state from the active GM's client.
+// Independent of same-system enrollment; module-internal writes are skipped.
+Hooks.on('updateActor', (actor, _changes, options, _userId) => {
+  CrossEngine.onActorChange(actor, options);
+});
+const onCrossEmbeddedCreateDelete = (doc, options, _userId) =>
+  CrossEngine.onActorChange(resolveOwningActor(doc), options);
+const onCrossEmbeddedUpdate = (doc, _changes, options, _userId) =>
+  CrossEngine.onActorChange(resolveOwningActor(doc), options);
+for (const hook of ['createItem', 'deleteItem', 'createActiveEffect', 'deleteActiveEffect']) {
+  Hooks.on(hook, onCrossEmbeddedCreateDelete);
+}
+for (const hook of ['updateItem', 'updateActiveEffect']) {
+  Hooks.on(hook, onCrossEmbeddedUpdate);
 }
 
 Hooks.on('updateMacro', (macro, _changes, options, _userId) => {

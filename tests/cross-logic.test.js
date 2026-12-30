@@ -1,0 +1,731 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { getPairRules } from '../scripts/cross/pair-rules.js';
+import { buildLinkPlan, createPairRecord, completeLink, sideOf, owedLevels } from '../scripts/cross/cross-logic.js';
+
+const rules = getPairRules('dnd5e', 'daggerheart');
+
+function homeSnap(over = {}) {
+  return {
+    system: 'dnd5e', name: 'Tess', img: 't.png', biography: '', level: 5,
+    primary: { className: 'Wizard', subclassName: null, origin: 'Elf', background: 'Sage' },
+    scores: { str: 8, dex: 14, con: 13, int: 17, wis: 12, cha: 10 },
+    currencyGp: 100,
+    items: [
+      { id: 'x', name: 'Dagger', img: null, description: '', quantity: 1, kind: 'weapon' },
+      { id: 'y', name: 'Potion', img: null, description: '', quantity: 3, kind: 'consumable' }
+    ],
+    progression: [],
+    ...over
+  };
+}
+
+function pending() {
+  const snapshot = homeSnap();
+  const plan = buildLinkPlan({ snapshot, to: 'daggerheart', rules, overrides: {} });
+  return createPairRecord({
+    pairId: 'p1', now: '2026-01-01T00:00:00.000Z',
+    home: { system: 'dnd5e', omniId: 'h-1', worldId: 'world-a', worldTitle: 'World A', snapshot },
+    awaySystem: 'daggerheart', plan, excludedItemIds: ['x']
+  });
+}
+
+test('plan: level 5 dnd5e is 3, scores converted, suggestions from the table', () => {
+  const plan = buildLinkPlan({ snapshot: homeSnap(), to: 'daggerheart', rules, overrides: {} });
+  assert.equal(plan.level, 3);
+  assert.deepEqual(plan.scores, rules.convertScores(homeSnap().scores, 'dnd5e'));
+  assert.deepEqual(plan.suggestions, { className: 'Wizard', origin: 'Elf', background: 'Loreborne' });
+  assert.deepEqual(plan.items.map(i => i.id), ['x', 'y']);
+  assert.deepEqual(Object.keys(plan.items[0]).sort(), ['id', 'kind', 'name', 'quantity']);
+});
+
+test('plan: overrides reach the suggestions', () => {
+  const plan = buildLinkPlan({ snapshot: homeSnap(), to: 'daggerheart', rules, overrides: { className: { wizard: 'Sorcerer' } } });
+  assert.equal(plan.suggestions.className, 'Sorcerer');
+});
+
+test('pending record shape', () => {
+  const r = pending();
+  assert.equal(r.status, 'pending');
+  assert.equal(r.baseline, null);
+  assert.equal(r.baselineAt, null);
+  assert.equal(r.storyAt, 'home');
+  assert.equal(r.sides.home.omniId, 'h-1');
+  assert.equal(r.sides.home.creditedLevel, 5);
+  assert.equal(r.sides.away.omniId, null);
+  assert.equal(r.sides.away.snapshot, null);
+  assert.equal(r.sides.away.system, 'daggerheart');
+  assert.equal(r.sides.away.creditedLevel, 3);
+  assert.deepEqual(r.plan.excludedItemIds, ['x']);
+  assert.deepEqual(r.itemMap, []);
+});
+
+test('completeLink: linked, baseline, excluded items mapped to null', () => {
+  const r = pending();
+  const awaySnap = { system: 'daggerheart', level: 1, items: [], progression: [], currencyGp: 100 };
+  const done = completeLink(r, {
+    awayOmniId: 'a-1', worldId: 'world-dh', worldTitle: 'Test Daggerheart', awaySnapshot: awaySnap,
+    itemMap: [{ home: 'y', away: 'y2' }], picks: { className: 'Wizard' }, now: '2026-01-02T00:00:00.000Z'
+  });
+  assert.equal(done.status, 'linked');
+  assert.equal(done.sides.away.omniId, 'a-1');
+  assert.equal(done.sides.away.worldTitle, 'Test Daggerheart');
+  assert.deepEqual(done.baseline, { home: r.sides.home.snapshot, away: awaySnap });
+  assert.deepEqual(done.itemMap, [{ home: 'y', away: 'y2' }, { home: 'x', away: null }]);
+  assert.equal(done.storyAt, 'away');
+  assert.equal(done.baselineAt, '2026-01-02T00:00:00.000Z');
+  assert.deepEqual(done.plan.picks, { className: 'Wizard' });
+  assert.equal(done.sides.away.creditedLevel, 3);
+});
+
+test('sideOf', () => {
+  const r = completeLink(pending(), { awayOmniId: 'a-1', worldId: 'w', worldTitle: 'W', awaySnapshot: {}, itemMap: [], picks: {}, now: 'n' });
+  assert.equal(sideOf(r, 'h-1'), 'home');
+  assert.equal(sideOf(r, 'a-1'), 'away');
+  assert.equal(sideOf(r, 'zzz'), null);
+  assert.equal(sideOf(r, null), null);
+  assert.equal(sideOf(pending(), null), null);
+});
+
+test('owedLevels', () => {
+  const r = pending();
+  assert.equal(owedLevels(r, 'away', 1), 2);
+  assert.equal(owedLevels(r, 'away', 3), 0);
+  assert.equal(owedLevels(r, 'away', 9), 0);
+  assert.equal(owedLevels(r, 'home', 5), 0);
+});
+
+test('no function mutates its input', () => {
+  const snapshot = homeSnap();
+  const before = structuredClone(snapshot);
+  const plan = buildLinkPlan({ snapshot, to: 'daggerheart', rules, overrides: {} });
+  assert.deepEqual(snapshot, before);
+  const planBefore = structuredClone(plan);
+  const rec = createPairRecord({ pairId: 'p', now: 'n', home: { system: 'dnd5e', omniId: 'h', worldId: 'w', worldTitle: 'W', snapshot }, awaySystem: 'daggerheart', plan, excludedItemIds: ['x'] });
+  assert.deepEqual(plan, planBefore);
+  assert.deepEqual(snapshot, before);
+  const recBefore = structuredClone(rec);
+  const args = { awayOmniId: 'a', worldId: 'w', worldTitle: 'W', awaySnapshot: { items: [] }, itemMap: [{ home: 'q', away: 'r' }], picks: { a: 1 }, now: 'n' };
+  const argsBefore = structuredClone(args);
+  completeLink(rec, args);
+  assert.deepEqual(rec, recBefore);
+  assert.deepEqual(args, argsBefore);
+});
+
+// ---------------------------------------------------------------- crossing rows
+import { buildCrossingRows } from '../scripts/cross/cross-logic.js';
+
+const T0 = '2026-01-01T00:00:00.000Z';
+const T1 = '2026-01-02T00:00:00.000Z';
+
+function it(id, name, quantity, kind = 'consumable') {
+  return { id, name, img: null, description: '', quantity, kind };
+}
+function snap(system, level, over = {}) {
+  return { system, name: 'Tess', img: null, biography: '', level, primary: {}, scores: {}, currencyGp: 0, items: [], progression: [], ...over };
+}
+
+/** A linked record: home dnd5e, away daggerheart. `cur` is each side's latest published snapshot. */
+function linked({ base, cur, credited = {}, itemMap = [], publishedAway = T1, publishedHome = T1, baselineAt = T0, status = 'linked' }) {
+  return {
+    pairId: 'p', status, createdAt: T0, storyAt: 'away',
+    sides: {
+      home: { system: 'dnd5e', omniId: 'h', snapshot: cur.home, publishedAt: publishedHome, creditedLevel: credited.home ?? base.home.level },
+      away: { system: 'daggerheart', omniId: 'a', snapshot: cur.away, publishedAt: publishedAway, creditedLevel: credited.away ?? base.away.level }
+    },
+    plan: {}, itemMap, baseline: status === 'linked' ? base : null, baselineAt: status === 'linked' ? baselineAt : null
+  };
+}
+const rowOf = (rows, id) => rows.find(r => r.id === id);
+
+test('level: +1 DH level suggests +2 at home', () => {
+  const home5 = snap('dnd5e', 5);
+  const r = linked({
+    base: { home: home5, away: snap('daggerheart', 3) },
+    cur: { home: home5, away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  const { rows, stale } = buildCrossingRows({ record: r, from: 'away', destSnapshot: home5, rules });
+  assert.equal(stale, false);
+  const lvl = rowOf(rows, 'level');
+  assert.equal(lvl.suggested, 2);
+  assert.equal(lvl.ticked, true);
+  assert.equal(lvl.group, 'progression');
+});
+
+test('owed levels do not echo', () => {
+  // The GM granted +2 earlier: home credited 7, the player took them (sheet 7); DH credited 4.
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 7), away: snap('daggerheart', 4) },
+    credited: { home: 7, away: 4 }
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: snap('daggerheart', 4), rules });
+  assert.equal(rows.some(x => x.kind === 'level'), false);
+});
+
+test('a real level on top of owed ones crosses', () => {
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 9), away: snap('daggerheart', 4) },
+    credited: { home: 7, away: 4 }
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: snap('daggerheart', 4), rules });
+  assert.equal(rowOf(rows, 'level').suggested, 1);   // ceil(9/2)=5 minus away credited 4
+});
+
+test('progression gained while levels were owed is grouped owed and unticked', () => {
+  const spell = { id: 's1', kind: 'spell', name: 'Fireball' };
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 7, { progression: [spell] }), away: snap('daggerheart', 4) },
+    credited: { home: 7, away: 4 }
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: snap('daggerheart', 4), rules });
+  const note = rowOf(rows, 'note:s1');
+  assert.equal(note.group, 'owed');
+  assert.equal(note.ticked, false);
+  assert.equal(note.kind, 'note');
+});
+
+test('progression gained at full level is a ticked progression note', () => {
+  const card = { id: 'c1', kind: 'domainCard', name: 'Rune Ward' };
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) },
+    cur: { home: snap('dnd5e', 5), away: snap('daggerheart', 3, { progression: [card] }) },
+    credited: { home: 5, away: 3 }
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 5), rules });
+  const note = rowOf(rows, 'note:c1');
+  assert.equal(note.group, 'progression');
+  assert.equal(note.ticked, true);
+});
+
+test('items: gained, used, lost', () => {
+  const baseHome = snap('dnd5e', 5, { items: [it('y', 'Potion', 3), it('z', 'Rope', 1, 'loot')] });
+  const baseAway = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3), it('z2', 'Rope', 1, 'loot')] });
+  const r = linked({
+    base: { home: baseHome, away: baseAway },
+    cur: { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 1), it('n', 'Gem', 1, 'loot')] }), away: baseAway },
+    itemMap: [{ home: 'y', away: 'y2' }, { home: 'z', away: 'z2' }]
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: baseAway, rules });
+  assert.equal(rowOf(rows, 'qty:y').kind, 'itemQuantity');
+  assert.equal(rowOf(rows, 'qty:y').suggested, 1);
+  assert.equal(rowOf(rows, 'qty:y').destItemId, 'y2');
+  assert.equal(rowOf(rows, 'gained:n').kind, 'itemGained');
+  assert.equal(rowOf(rows, 'lost:z').kind, 'itemLost');
+  assert.equal(rowOf(rows, 'lost:z').destItemId, 'z2');
+  for (const id of ['qty:y', 'gained:n', 'lost:z']) {
+    assert.equal(rowOf(rows, id).ticked, true, id);
+    assert.equal(rowOf(rows, id).bothSides, false, id);
+    assert.equal(rowOf(rows, id).group, 'items', id);
+  }
+});
+
+test('changed on both sides starts unticked', () => {
+  const baseHome = snap('dnd5e', 5, { items: [it('y', 'Potion', 3)] });
+  const baseAway = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3)] });
+  const r = linked({
+    base: { home: baseHome, away: baseAway },
+    cur: { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 1)] }), away: baseAway },
+    itemMap: [{ home: 'y', away: 'y2' }]
+  });
+  const dest = snap('daggerheart', 3, { items: [it('y2', 'Potion', 2)] });
+  const row = rowOf(buildCrossingRows({ record: r, from: 'home', destSnapshot: dest, rules }).rows, 'qty:y');
+  assert.equal(row.bothSides, true);
+  assert.equal(row.ticked, false);
+});
+
+test('counterpart deleted by hand is flagged both sides (quantity and lost rows)', () => {
+  const baseHome = snap('dnd5e', 5, { items: [it('y', 'Potion', 3), it('z', 'Rope', 1, 'loot')] });
+  const baseAway = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3), it('z2', 'Rope', 1, 'loot')] });
+  const r = linked({
+    base: { home: baseHome, away: baseAway },
+    cur: { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 1)] }), away: baseAway },
+    itemMap: [{ home: 'y', away: 'y2' }, { home: 'z', away: 'z2' }]
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: snap('daggerheart', 3), rules });
+  for (const id of ['qty:y', 'lost:z']) {
+    assert.equal(rowOf(rows, id).bothSides, true, id);
+    assert.equal(rowOf(rows, id).ticked, false, id);
+  }
+});
+
+test('absent quantity is 1 and makes no row', () => {
+  const baseAway = snap('daggerheart', 3, { items: [{ id: 'w', name: 'Staff', kind: 'weapon' }] });
+  const curAway = snap('daggerheart', 3, { items: [it('w', 'Staff', 1, 'weapon')] });
+  const baseHome = snap('dnd5e', 5, { items: [it('x', 'Staff', 0, 'weapon')] });
+  const r = linked({
+    base: { home: baseHome, away: baseAway },
+    cur: { home: baseHome, away: curAway },
+    itemMap: [{ home: 'x', away: 'w' }]
+  });
+  assert.deepEqual(buildCrossingRows({ record: r, from: 'away', destSnapshot: baseHome, rules }).rows, []);
+  assert.deepEqual(buildCrossingRows({ record: r, from: 'home', destSnapshot: curAway, rules }).rows, []);
+});
+
+test('dismissed items are never offered', () => {
+  const base = { home: snap('dnd5e', 5), away: snap('daggerheart', 3) };
+  const r = linked({
+    base,
+    cur: { home: base.home, away: snap('daggerheart', 3, { items: [it('x', 'Gem', 1, 'loot')] }) },
+    itemMap: [{ away: 'x', home: null }]
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules });
+  assert.equal(rows.some(x => x.id === 'gained:x'), false);
+});
+
+test('currency delta', () => {
+  const base = { home: snap('dnd5e', 5), away: snap('daggerheart', 3, { currencyGp: 1200 }) };
+  const r = linked({ base, cur: { home: base.home, away: snap('daggerheart', 3, { currencyGp: 1400 }) } });
+  const row = rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules }).rows, 'currency');
+  assert.equal(row.suggested, 200);
+  assert.equal(row.kind, 'currency');
+});
+
+test('stale when the source has not published since the baseline', () => {
+  const base = { home: snap('dnd5e', 5), away: snap('daggerheart', 3) };
+  const r = linked({ base, cur: { home: base.home, away: base.away }, publishedAway: T0 });
+  assert.deepEqual(buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules }), { rows: [], stale: true });
+});
+
+test('stale when the source never published a snapshot', () => {
+  const base = { home: snap('dnd5e', 5), away: snap('daggerheart', 3) };
+  const r = linked({ base, cur: { home: base.home, away: null }, publishedAway: null });
+  assert.deepEqual(buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules }), { rows: [], stale: true });
+});
+
+test('pending record is stale', () => {
+  const r = linked({ base: null, cur: { home: snap('dnd5e', 5), away: null }, credited: { home: 5, away: 3 }, status: 'pending' });
+  assert.deepEqual(buildCrossingRows({ record: r, from: 'home', destSnapshot: null, rules }), { rows: [], stale: true });
+});
+
+test('rows left unticked last time reappear even if the source has not published again', () => {
+  const base = { home: snap('dnd5e', 5), away: snap('daggerheart', 3) };
+  const r = linked({
+    base,
+    cur: { home: base.home, away: snap('daggerheart', 3, { items: [it('x', 'Gem', 1, 'loot')] }) },
+    publishedAway: T0   // not later than baselineAt
+  });
+  const out = buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules });
+  assert.equal(out.stale, false);
+  assert.equal(out.rows.length, 1);
+});
+
+test('buildCrossingRows does not mutate its input', () => {
+  const base = { home: snap('dnd5e', 5), away: snap('daggerheart', 3) };
+  const r = linked({ base, cur: { home: base.home, away: snap('daggerheart', 4, { currencyGp: 100 }) }, credited: { home: 5, away: 3 } });
+  const before = structuredClone(r);
+  buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules });
+  assert.deepEqual(r, before);
+});
+
+// ---------------------------------------------------------------- baseline advance
+import { applyCrossingToRecord } from '../scripts/cross/cross-logic.js';
+
+const T2 = '2026-01-03T00:00:00.000Z';
+
+test('applying a level row raises the destination credit and the level does not come back', () => {
+  const home5 = snap('dnd5e', 5);
+  const r = linked({
+    base: { home: home5, away: snap('daggerheart', 3) },
+    cur: { home: home5, away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'away', destSnapshot: home5, rules });
+  const next = applyCrossingToRecord({ record: r, from: 'away', rows, applied: [{ rowId: 'level', value: 2 }], dismissed: [], destSnapshotAfter: home5, complete: false, now: T2 });
+  assert.equal(next.sides.home.creditedLevel, 7);
+  assert.equal(next.sides.away.creditedLevel, 4);
+  assert.equal(next.baseline.away.level, 4);
+  assert.equal(next.baselineAt, T2);
+  assert.equal(buildCrossingRows({ record: next, from: 'away', destSnapshot: home5, rules }).rows.some(x => x.kind === 'level'), false);
+});
+
+test('a dismissed level row moves only the source credit', () => {
+  const home5 = snap('dnd5e', 5);
+  const r = linked({
+    base: { home: home5, away: snap('daggerheart', 3) },
+    cur: { home: home5, away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'away', destSnapshot: home5, rules });
+  const next = applyCrossingToRecord({ record: r, from: 'away', rows, applied: [], dismissed: ['level'], destSnapshotAfter: home5, complete: false, now: T2 });
+  assert.equal(next.sides.home.creditedLevel, 5);
+  assert.equal(next.sides.away.creditedLevel, 4);
+});
+
+function gemRecord() {
+  const base = { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 3)] }), away: snap('daggerheart', 3, { items: [it('y2', 'Potion', 3)] }) };
+  const cur = { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 3), it('n', 'Gem', 1, 'loot')] }), away: base.away };
+  return { base, cur, record: linked({ base, cur, itemMap: [{ home: 'y', away: 'y2' }] }) };
+}
+
+test('an item row left unticked reappears; a dismissed one does not and leaves a null map entry', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  assert.deepEqual(rows.map(r => r.id), ['gained:n']);
+
+  const left = applyCrossingToRecord({ record, from: 'home', rows, applied: [], dismissed: [], destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.deepEqual(buildCrossingRows({ record: left, from: 'home', destSnapshot: base.away, rules }).rows.map(r => r.id), ['gained:n']);
+
+  const dismissed = applyCrossingToRecord({ record, from: 'home', rows, applied: [], dismissed: ['gained:n'], destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.deepEqual(dismissed.itemMap, [{ home: 'y', away: 'y2' }, { home: 'n', away: null }]);
+  assert.deepEqual(buildCrossingRows({ record: dismissed, from: 'home', destSnapshot: base.away, rules }).rows, []);
+});
+
+test('an applied gained item maps both ids and later quantity changes are qty rows, not gained', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  const awayAfter = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3), it('n2', 'Gem', 1, 'loot')] });
+  const next = applyCrossingToRecord({ record, from: 'home', rows, applied: [{ rowId: 'gained:n', value: 1, destItemId: 'n2' }], dismissed: [], destSnapshotAfter: awayAfter, complete: false, now: T2 });
+  assert.deepEqual(next.itemMap, [{ home: 'y', away: 'y2' }, { home: 'n', away: 'n2' }]);
+  assert.ok(next.baseline.home.items.some(i => i.id === 'n'));
+  assert.ok(next.baseline.away.items.some(i => i.id === 'n2'));
+
+  // The player now has two gems; the source republishes.
+  next.sides.home.snapshot = snap('dnd5e', 5, { items: [it('y', 'Potion', 3), it('n', 'Gem', 2, 'loot')] });
+  next.sides.home.publishedAt = '2026-01-04T00:00:00.000Z';
+  const again = buildCrossingRows({ record: next, from: 'home', destSnapshot: awayAfter, rules }).rows;
+  assert.deepEqual(again.map(r => r.id), ['qty:n']);
+  assert.equal(again[0].suggested, 2);
+});
+
+test('complete flips the story marker; not completing leaves it', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  const args = { record, from: 'home', rows, applied: [], dismissed: [], destSnapshotAfter: base.away, now: T2 };
+  assert.equal(applyCrossingToRecord({ ...args, complete: true }).storyAt, 'away');
+  assert.equal(applyCrossingToRecord({ ...args, complete: false }).storyAt, 'away');   // fixture starts at away
+  const atHome = { ...record, storyAt: 'home' };
+  assert.equal(applyCrossingToRecord({ ...args, record: atHome, complete: false }).storyAt, 'home');
+  assert.equal(applyCrossingToRecord({ ...args, record: atHome, complete: true }).storyAt, 'away');
+});
+
+test('a destination change this crossing did not touch still shows in the other direction', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  // Meanwhile the away side gained a hat on its own.
+  const awayNow = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3), it('q', 'Hat', 1, 'loot'), it('n2', 'Gem', 1, 'loot')] });
+  const next = applyCrossingToRecord({ record, from: 'home', rows, applied: [{ rowId: 'gained:n', value: 1, destItemId: 'n2' }], dismissed: [], destSnapshotAfter: awayNow, complete: false, now: T2 });
+  next.sides.away.snapshot = awayNow;
+  next.sides.away.publishedAt = '2026-01-04T00:00:00.000Z';
+  const back = buildCrossingRows({ record: next, from: 'away', destSnapshot: next.sides.home.snapshot, rules }).rows;
+  assert.deepEqual(back.map(r => r.id), ['gained:q']);
+});
+
+test('applied currency moves the destination baseline by the amount applied', () => {
+  const base = { home: snap('dnd5e', 5, { currencyGp: 100 }), away: snap('daggerheart', 3, { currencyGp: 1000 }) };
+  const r = linked({ base, cur: { home: base.home, away: snap('daggerheart', 3, { currencyGp: 1200 }) } });
+  const { rows } = buildCrossingRows({ record: r, from: 'away', destSnapshot: base.home, rules });
+  const next = applyCrossingToRecord({ record: r, from: 'away', rows, applied: [{ rowId: 'currency', value: 200 }], dismissed: [], destSnapshotAfter: snap('dnd5e', 5, { currencyGp: 330 }), complete: false, now: T2 });
+  assert.equal(next.baseline.away.currencyGp, 1200);
+  assert.equal(next.baseline.home.currencyGp, 300);   // 30 gp earned at home since stays visible
+});
+
+test('applied lost and quantity rows update both baselines', () => {
+  const baseHome = snap('dnd5e', 5, { items: [it('y', 'Potion', 3), it('z', 'Rope', 1, 'loot')] });
+  const baseAway = snap('daggerheart', 3, { items: [it('y2', 'Potion', 3), it('z2', 'Rope', 1, 'loot')] });
+  const r = linked({
+    base: { home: baseHome, away: baseAway },
+    cur: { home: snap('dnd5e', 5, { items: [it('y', 'Potion', 1)] }), away: baseAway },
+    itemMap: [{ home: 'y', away: 'y2' }, { home: 'z', away: 'z2' }]
+  });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: baseAway, rules });
+  const after = snap('daggerheart', 3, { items: [it('y2', 'Potion', 1)] });
+  const next = applyCrossingToRecord({ record: r, from: 'home', rows, applied: [{ rowId: 'qty:y', value: 1 }, { rowId: 'lost:z', value: 0 }], dismissed: [], destSnapshotAfter: after, complete: false, now: T2 });
+  assert.deepEqual(next.baseline.home.items.map(i => [i.id, i.quantity]), [['y', 1]]);
+  assert.deepEqual(next.baseline.away.items.map(i => [i.id, i.quantity]), [['y2', 1]]);
+  assert.equal(next.itemMap.length, 2);
+  assert.deepEqual(buildCrossingRows({ record: next, from: 'home', destSnapshot: after, rules }).rows, []);
+});
+
+test('applyCrossingToRecord does not mutate its input', () => {
+  const { base, record } = gemRecord();
+  const { rows } = buildCrossingRows({ record, from: 'home', destSnapshot: base.away, rules });
+  const before = structuredClone(record);
+  const args = { applied: [{ rowId: 'gained:n', value: 1, destItemId: 'n2' }], destSnapshotAfter: base.away };
+  const argsBefore = structuredClone(args);
+  applyCrossingToRecord({ record, from: 'home', rows, ...args, dismissed: [], complete: true, now: T2 });
+  assert.deepEqual(record, before);
+  assert.deepEqual(args, argsBefore);
+});
+
+// ---------------------------------------------------------------- link start decision
+import { decideLinkStart } from '../scripts/cross/cross-logic.js';
+
+test('decideLinkStart: a fresh actor gets a minted id, bound directly', () => {
+  assert.equal(decideLinkStart({ carriedId: null, boundToActor: false, existingRecord: false }), 'mint');
+  assert.equal(decideLinkStart({ carriedId: undefined, boundToActor: false, existingRecord: false }), 'mint');
+});
+
+test('decideLinkStart: a carried id that a pair record already references is refused, bound or not', () => {
+  assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: true, existingRecord: true }), 'refuse');
+  assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: false, existingRecord: true }), 'refuse');
+});
+
+test('decideLinkStart: a carried id already bound to this actor proceeds', () => {
+  assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: true, existingRecord: false }), 'proceed');
+});
+
+test('decideLinkStart: a carried id not bound to this actor must be authorized, never bound directly', () => {
+  assert.equal(decideLinkStart({ carriedId: 'x', boundToActor: false, existingRecord: false }), 'authorize');
+});
+
+// ---------------------------------------------------------------- system-scoped sides
+import { sideInSystem } from '../scripts/cross/cross-logic.js';
+
+test('sideInSystem: an id match counts only in the side\'s own system', () => {
+  const r = linked({ base: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) }, cur: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) } });
+  assert.equal(sideInSystem(r, 'h', 'dnd5e'), 'home');
+  assert.equal(sideInSystem(r, 'a', 'daggerheart'), 'away');
+  // A dnd5e actor carrying the Daggerheart side's id (or the reverse) is nothing.
+  assert.equal(sideInSystem(r, 'a', 'dnd5e'), null);
+  assert.equal(sideInSystem(r, 'h', 'daggerheart'), null);
+  assert.equal(sideInSystem(r, 'a', 'pf2e'), null);
+  assert.equal(sideInSystem(r, null, 'dnd5e'), null);
+});
+
+// ---------------------------------------------------------------- untrusted text
+import { safeText } from '../scripts/cross/cross-logic.js';
+
+test('safeText: markup is escaped', () => {
+  assert.equal(safeText('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
+  assert.equal(safeText(`a & "b" 'c'`), 'a &amp; &quot;b&quot; &#39;c&#39;');
+});
+
+test('safeText: enricher syntax cannot match even after HTML decoding', () => {
+  const WJ = '\u2060';
+  for (const raw of ['[[/r 1d20]]', '@UUID[Actor.abc]{x}', '@Embed[Actor.abc]', '@Compendium[a.b.c]{x}']) {
+    const out = safeText(raw);
+    for (const bad of ['[[', '@UUID[', '@Embed[', '@Compendium[']) {
+      assert.equal(out.includes(bad), false, `${raw} -> ${out} still contains ${bad}`);
+    }
+    // The text survives for the reader, only broken up by invisible joiners.
+    assert.equal(out.split(WJ).join(''), raw);
+  }
+  assert.equal(safeText('[[/r 1d20]]'), `[${WJ}[${WJ}/r 1d20]]`);
+  assert.equal(safeText('@UUID[x]'), `@${WJ}UUID[${WJ}x]`);
+});
+
+test('safeText: null, undefined and non-strings', () => {
+  assert.equal(safeText(null), '');
+  assert.equal(safeText(undefined), '');
+  assert.equal(safeText(42), '42');
+});
+
+// ---------------------------------------------------------------- final-review fixes
+import { nextPendingLevel } from '../scripts/cross/cross-logic.js';
+
+test('nextPendingLevel never lowers a pending level-up', () => {
+  assert.equal(nextPendingLevel({ current: 3, changed: 5, credited: 4 }), 5);
+  assert.equal(nextPendingLevel({ current: 3, changed: 3, credited: 5 }), 5);
+  assert.equal(nextPendingLevel({ current: 3, changed: 3, credited: 3 }), null);
+  assert.equal(nextPendingLevel({ current: 4, changed: 4, credited: 2 }), null);
+});
+
+test('currency: a rounded-away change does not echo back (A)', () => {
+  const base = { home: snap('dnd5e', 5, { currencyGp: 100 }), away: snap('daggerheart', 3, { currencyGp: 300 }) };
+  const cur = { home: snap('dnd5e', 5, { currencyGp: 130 }), away: base.away };
+  const r = linked({ base, cur });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: base.away, rules });
+  // The Daggerheart side rounds +30 gp to no change.
+  const next = applyCrossingToRecord({ record: r, from: 'home', rows, applied: [{ rowId: 'currency', value: 30 }], dismissed: [], destSnapshotBefore: base.away, destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.equal(next.baseline.away.currencyGp, 300);
+  next.sides.away.publishedAt = '2026-01-04T00:00:00.000Z';
+  const back = buildCrossingRows({ record: next, from: 'away', destSnapshot: next.sides.home.snapshot, rules });
+  assert.equal(back.rows.some(x => x.kind === 'currency'), false);
+});
+
+test('currency: a clamped change does not echo back (B)', () => {
+  const base = { home: snap('dnd5e', 5, { currencyGp: 1000 }), away: snap('daggerheart', 3, { currencyGp: 200 }) };
+  const cur = { home: snap('dnd5e', 5, { currencyGp: 500 }), away: base.away };
+  const r = linked({ base, cur });
+  const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: base.away, rules });
+  assert.equal(rowOf(rows, 'currency').suggested, -500);
+  const awayAfter = snap('daggerheart', 3, { currencyGp: 0 });   // clamped at zero
+  const next = applyCrossingToRecord({ record: r, from: 'home', rows, applied: [{ rowId: 'currency', value: -500 }], dismissed: [], destSnapshotBefore: base.away, destSnapshotAfter: awayAfter, complete: false, now: T2 });
+  assert.equal(next.baseline.away.currencyGp, 0);
+  next.sides.away.snapshot = awayAfter;
+  next.sides.away.publishedAt = '2026-01-04T00:00:00.000Z';
+  const back = buildCrossingRows({ record: next, from: 'away', destSnapshot: next.sides.home.snapshot, rules });
+  assert.equal(back.rows.some(x => x.kind === 'currency'), false);
+});
+
+test('level row carries the destination gain since the baseline (both sides gained)', () => {
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) },
+    cur: { home: snap('dnd5e', 7), away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  const lvl = rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 7), rules }).rows, 'level');
+  assert.equal(lvl.destGain, 2);
+  assert.equal(lvl.suggested, 2);   // the suggestion is unchanged: the source's gain only
+  assert.equal(lvl.sourceLevel, 4);
+  assert.equal(lvl.creditedLevel, 3);
+});
+
+test('level row destGain is 0 when the destination did not gain or went down', () => {
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 3) },
+    cur: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    credited: { home: 5, away: 3 }
+  });
+  assert.equal(rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 5), rules }).rows, 'level').destGain, 0);
+  assert.equal(rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: snap('dnd5e', 4), rules }).rows, 'level').destGain, 0);
+});
+
+// ---------------------------------------------------------------- screen state across re-renders
+import { mergeRowState } from '../scripts/cross/cross-logic.js';
+
+test('mergeRowState keeps the GM\'s choices for rows still present, defaults new ones, drops vanished ones', () => {
+  const rows = [
+    { id: 'level', ticked: true, suggested: 2 },
+    { id: 'gained:a', ticked: true, suggested: 1 },
+    { id: 'qty:b', ticked: false, suggested: 4 },
+    { id: 'lost:new', ticked: true, suggested: 0 }
+  ];
+  const previous = {
+    ticked: { level: true, 'gained:a': false, 'qty:b': true, 'currency': true },
+    values: { level: '3', 'qty:b': '', currency: '200' },
+    createAs: { 'gained:a': 'Compendium.x.y.Item.z', currency: 'ignored' }
+  };
+  const merged = mergeRowState(previous, rows);
+  assert.deepEqual(merged.ticked, { level: true, 'gained:a': false, 'qty:b': true, 'lost:new': true });
+  assert.equal(merged.values.level, '3');
+  assert.equal(merged.values['gained:a'], 1);          // default from the row
+  assert.equal(merged.values['lost:new'], 0);
+  assert.equal('currency' in merged.values, false);
+  assert.equal(merged.createAs['gained:a'], 'Compendium.x.y.Item.z');
+  assert.equal('currency' in merged.createAs, false);
+  assert.equal(mergeRowState(null, rows).ticked.level, true);
+});
+
+// ---------------------------------------------------------------- stale published state
+import { snapshotChanged } from '../scripts/cross/cross-logic.js';
+
+test('snapshotChanged: equal snapshots are unchanged, key order and publishedAt do not matter', () => {
+  const a = snap('dnd5e', 5, { currencyGp: 10, items: [it('x', 'Dagger', 1, 'weapon')] });
+  const b = { items: [{ kind: 'weapon', quantity: 1, id: 'x', name: 'Dagger', img: null, description: '' }], currencyGp: 10, ...snap('dnd5e', 5), publishedAt: 'later' };
+  b.currencyGp = 10;
+  assert.equal(snapshotChanged(a, structuredClone(a)), false);
+  assert.equal(snapshotChanged(a, { ...structuredClone(a), publishedAt: 'x' }), false);
+  assert.equal(snapshotChanged({ ...a, publishedAt: 'x' }, a), false);
+});
+
+test('snapshotChanged: any real difference, or a missing stored snapshot, is a change', () => {
+  const a = snap('dnd5e', 5, { items: [it('x', 'Dagger', 1, 'weapon')] });
+  assert.equal(snapshotChanged(a, null), true);
+  assert.equal(snapshotChanged(null, a), true);
+  assert.equal(snapshotChanged(a, { ...a, level: 6 }), true);
+  assert.equal(snapshotChanged(a, { ...a, items: [it('x', 'Dagger', 2, 'weapon')] }), true);
+  assert.equal(snapshotChanged(a, { ...a, items: [] }), true);
+  assert.equal(snapshotChanged(null, null), false);
+});
+
+// ---------------------------------------------------------------- pending list
+import { pendingEntries } from '../scripts/cross/cross-logic.js';
+
+test('pendingEntries lists usable pending records for this system and skips the rest', () => {
+  const good = (id, name, sys = 'daggerheart', status = 'pending') => ({ pairId: id, status, sides: { home: { system: 'dnd5e', snapshot: { name, level: 5 } }, away: { system: sys } }, plan: { level: 3 } });
+  const records = [
+    good('a', 'Tess'),
+    good('b', 'Other system', 'pf2e'),
+    good('c', 'Already linked', 'daggerheart', 'linked'),
+    { pairId: 'd', status: 'pending', sides: { home: { system: 'dnd5e', snapshot: null }, away: { system: 'daggerheart' } } },
+    { pairId: 'e', status: 'pending' },
+    null,
+    good('f', 'Mara')
+  ];
+  const out = pendingEntries(records, 'daggerheart');
+  assert.deepEqual(out.map(e => e.pairId), ['a', 'f']);
+  assert.deepEqual(out[0], { pairId: 'a', name: 'Tess', fromSystem: 'dnd5e', level: 3 });
+  assert.deepEqual(pendingEntries([], 'daggerheart'), []);
+  assert.deepEqual(pendingEntries(null, 'daggerheart'), []);
+});
+
+// ---------------------------------------------------------------- subclass is never guessed
+import { initialSubclass } from '../scripts/cross/cross-logic.js';
+
+test('initialSubclass: pick one unless this character has a remembered pick for the chosen class', () => {
+  const subclasses = [
+    { name: 'School Of Knowledge', className: 'Wizard' },
+    { name: 'School Of War', className: 'Wizard' },
+    { name: 'Nightwalker', className: 'Rogue' }
+  ];
+  assert.equal(initialSubclass({ remembered: undefined, subclasses, className: 'Wizard' }), null);
+  assert.equal(initialSubclass({ remembered: null, subclasses, className: 'Wizard' }), null);
+  assert.equal(initialSubclass({ remembered: 'school of war', subclasses, className: 'Wizard' }), 'School Of War');
+  assert.equal(initialSubclass({ remembered: 'Nightwalker', subclasses, className: 'Wizard' }), null);
+  assert.equal(initialSubclass({ remembered: 'Nightwalker', subclasses, className: 'Rogue' }), 'Nightwalker');
+  assert.equal(initialSubclass({ remembered: 'School Of War', subclasses, className: null }), null);
+});
+
+// ---------------------------------------------------------------- badge text
+import { badgeParts } from '../scripts/cross/cross-logic.js';
+
+test('badgeParts: pending, linked with the story here or there, and owed levels', () => {
+  const rec = (over = {}) => ({
+    status: 'linked', storyAt: 'home',
+    sides: { home: { system: 'dnd5e', worldTitle: 'World A', creditedLevel: 7 }, away: { system: 'daggerheart', worldTitle: 'Test DH', creditedLevel: 4 } },
+    ...over
+  });
+  assert.deepEqual(badgeParts({ record: rec({ status: 'pending' }), side: 'home', currentLevel: 5 }), [{ key: 'pending', data: { system: 'daggerheart' } }]);
+  assert.deepEqual(badgeParts({ record: rec(), side: 'away', currentLevel: 4 }), [
+    { key: 'linked', data: { system: 'dnd5e', world: 'World A' } },
+    { key: 'storyThere', data: { system: 'dnd5e' } }
+  ]);
+  const here = badgeParts({ record: rec(), side: 'home', currentLevel: 5 });
+  assert.deepEqual(here.map(p => p.key), ['linked', 'storyHere', 'owed']);
+  assert.deepEqual(here[2].data, { count: 2 });
+  assert.equal(badgeParts({ record: rec({ sides: { home: { system: 'dnd5e', creditedLevel: 3 }, away: { system: 'daggerheart' } } }), side: 'home', currentLevel: 5 })[0].data.world, '?');
+});
+
+// ---------------------------------------------------------------- keep or discard a created away character
+import { awayCreationOutcome } from '../scripts/cross/cross-logic.js';
+
+test('awayCreationOutcome: only a character whose link was never saved is discarded', () => {
+  const linkedTo = id => ({ status: 'linked', sides: { away: { omniId: id } } });
+  // the save resolved: the record points at this actor
+  assert.equal(awayCreationOutcome({ saveResolved: true, record: null, omniId: 'a1' }), 'keep');
+  // the save threw but the write landed
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo('a1'), omniId: 'a1' }), 'keep');
+  // the save threw and the record is still pending
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: { status: 'pending', sides: { away: { omniId: null } } }, omniId: 'a1' }), 'discard');
+  // linked, but to another world's actor
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo('other'), omniId: 'a1' }), 'discard');
+  // record unreadable or gone, or no id was ever assigned
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: null, omniId: 'a1' }), 'discard');
+  assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo(null), omniId: null }), 'discard');
+});
+
+// ---------------------------------------------------------------- bind guard
+import { forbidsAutoBind } from '../scripts/cross/cross-logic.js';
+
+test('forbidsAutoBind: referenced ids only, failing closed while the index has not loaded', () => {
+  assert.equal(forbidsAutoBind({ available: false, indexLoaded: false, referenced: false }), false);   // v13 / unsupported: inert
+  assert.equal(forbidsAutoBind({ available: true, indexLoaded: false, referenced: false }), true);     // cannot check yet: closed
+  assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: true }), true);
+  assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: false }), false);
+});
+
+// ---------------------------------------------------------------- publish gate
+import { mayPublishSide } from '../scripts/cross/cross-logic.js';
+
+test('mayPublishSide: publish unless a same-system pull or conflict is still owed', () => {
+  assert.equal(mayPublishSide({ syncAction: null }), true);        // not enrolled in same-system sync
+  assert.equal(mayPublishSide({ syncAction: 'none' }), true);
+  assert.equal(mayPublishSide({ syncAction: 'push' }), true);
+  assert.equal(mayPublishSide({ syncAction: 'pull' }), false);
+  assert.equal(mayPublishSide({ syncAction: 'conflict' }), false);
+  assert.equal(mayPublishSide({ syncAction: 'unknown' }), false);  // could not be determined: closed
+});
+
+import { pendingDeclineOutcome } from '../scripts/cross/cross-logic.js';
+
+test('pendingDeclineOutcome: only a record that is still pending may be removed', () => {
+  assert.equal(pendingDeclineOutcome(null), 'gone');
+  assert.equal(pendingDeclineOutcome(undefined), 'gone');
+  assert.equal(pendingDeclineOutcome({ status: 'linked' }), 'created');
+  assert.equal(pendingDeclineOutcome({ status: 'pending' }), 'remove');
+});

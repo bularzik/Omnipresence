@@ -3,6 +3,9 @@ import { SyncEngine } from './sync-engine.js';
 import { JournalSync } from './journal-sync.js';
 import { FolderSync } from './folder-sync.js';
 import { LinkDialog } from './link-dialog.js';
+import { CrossEngine } from './cross/cross-engine.js';
+import { LinkScreen } from './cross/link-screen.js';
+import { CrossingScreen } from './cross/crossing-screen.js';
 
 /**
  * Resolve the actor document id from a context-menu target that may be a
@@ -102,6 +105,43 @@ export function registerContextMenu(entryOptions) {
       callback: async (li) => {
         const actor = game.actors.get(getDocumentId(li));
         if (actor) await LinkDialog.open(actor);
+      }
+    }),
+    // Start a link to an analogue in another game system (GM only, Foundry 14+).
+    menuEntry({
+      name: 'OMNIPRESENCE.contextMenu.crossLink',
+      icon: '<i class="fas fa-shuffle"></i>',
+      condition: (li) => CrossEngine.canStartLink(game.actors.get(getDocumentId(li))),
+      callback: (li) => {
+        const actor = game.actors.get(getDocumentId(li));
+        if (actor) new LinkScreen({ actor }).render(true);
+      }
+    }),
+    // Bring the other system's approved changes across (GM only, linked characters).
+    menuEntry({
+      name: 'OMNIPRESENCE.contextMenu.crossBring',
+      icon: '<i class="fas fa-code-merge"></i>',
+      condition: (li) => CrossEngine.canCross(game.actors.get(getDocumentId(li))),
+      callback: (li) => {
+        const actor = game.actors.get(getDocumentId(li));
+        if (actor) new CrossingScreen({ actor }).render(true);
+      }
+    }),
+    menuEntry({
+      name: 'OMNIPRESENCE.contextMenu.crossUnlink',
+      icon: '<i class="fas fa-link-slash"></i>',
+      condition: (li) => CrossEngine.canUnlink(game.actors.get(getDocumentId(li))),
+      callback: async (li) => {
+        const actor = game.actors.get(getDocumentId(li));
+        if (!actor) return;
+        const yes = await foundry.applications.api.DialogV2.confirm({
+          window: { title: game.i18n.localize('OMNIPRESENCE.cross.unlink.title') },
+          content: `<p>${game.i18n.localize('OMNIPRESENCE.cross.unlink.body')}</p>`,
+          rejectClose: false
+        });
+        if (!yes) return;
+        await CrossEngine.unlink(actor);
+        ui.notifications.info(game.i18n.localize('OMNIPRESENCE.cross.unlink.done'));
       }
     })
   );
