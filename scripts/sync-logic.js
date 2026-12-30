@@ -835,3 +835,77 @@ export function isValidMergeRequest(entry, requesterName, packIndex) {
   if (src.mergedInto || dst.mergedInto) return false;
   return src.ownerName === requesterName && dst.ownerName === requesterName;
 }
+
+/**
+ * Whether a document-picker result is a real confirmation. DialogV2
+ * substitutes the button's action name ('cancel') when a callback returns
+ * nothing, so truthiness cannot be trusted: accept only an object whose three
+ * id lists are arrays. Anything else (Cancel, closing the window, null) means
+ * "dismissed, change nothing".
+ * @param {*} result
+ * @returns {boolean}
+ */
+export function isPickerResult(result) {
+  return !!result && typeof result === 'object'
+    && Array.isArray(result.actorIds)
+    && Array.isArray(result.journalIds)
+    && Array.isArray(result.folderIds);
+}
+
+/**
+ * Split a folder's flags for creation from the shared pack. Other modules
+ * react to a folder appearing with their flags already set (a campaign folder
+ * makes Campaign Companion create its own Notes journal), so a folder is
+ * created carrying only omnipresence's own scope; every other module's scope
+ * is returned as `deferred` and applied once the member journals are in.
+ * `deferred` is null when there is nothing to apply. Input not mutated.
+ * @param {object} localizedFlags portable flags, links already localized
+ * @param {object} omnipresenceScope the omnipresence flag scope to create with
+ * @returns {{initial: object, deferred: object|null}}
+ */
+export function splitFolderFlagsForImport(localizedFlags, omnipresenceScope) {
+  const others = structuredClone(localizedFlags ?? {});
+  delete others.omnipresence;
+  return {
+    initial: { omnipresence: structuredClone(omnipresenceScope) },
+    deferred: Object.keys(others).length ? others : null
+  };
+}
+
+/**
+ * Folders of one root's tree whose other-module flags are still deferred
+ * (created without them, not yet applied). A local->pack push of the tree
+ * while any exists would write those folders to the pack without the flags
+ * (local wins on a marked pack folder) and every world would then lose them,
+ * so the caller must not push while this is non-empty. Looks at both trees:
+ * the id is the omnipresence folder id. Returns the ids in a stable order.
+ * @param {Array<{id: string}>} packNodes
+ * @param {Array<{id: string}>} localNodes
+ * @param {Set<string>|undefined} pendingIds omnipresence ids with deferred flags
+ * @returns {string[]}
+ */
+export function deferredFoldersInTree(packNodes, localNodes, pendingIds) {
+  if (!pendingIds?.size) return [];
+  const inTree = new Set([...(packNodes ?? []), ...(localNodes ?? [])].map(n => n.id));
+  return [...pendingIds].filter(id => inTree.has(id)).sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Run `task` after every earlier task queued under `key`, so work on one
+ * document (a push that checks for a shared copy and then creates it) never
+ * overlaps itself. `chains` is the caller's key → tail-promise map. A failed
+ * task rejects its own caller only; the queue carries on. The key is removed
+ * once its chain drains.
+ * @template T
+ * @param {Map<string, Promise>} chains
+ * @param {string} key
+ * @param {() => Promise<T>} task
+ * @returns {Promise<T>}
+ */
+export function runChained(chains, key, task) {
+  const prev = chains.get(key) ?? Promise.resolve();
+  const run = prev.catch(() => {}).then(task);
+  chains.set(key, run);
+  run.finally(() => { if (chains.get(key) === run) chains.delete(key); }).catch(() => {});
+  return run;
+}

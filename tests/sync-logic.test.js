@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest } from '../scripts/sync-logic.js';
+import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest, isPickerResult, splitFolderFlagsForImport, runChained, deferredFoldersInTree } from '../scripts/sync-logic.js';
 
 const T0 = '2026-06-14T10:00:00.000Z';
 const T1 = '2026-06-14T11:00:00.000Z';
@@ -1116,4 +1116,104 @@ test('isValidMergeRequest: rejects missing, self, stubbed, and malformed entries
   assert.equal(isValidMergeRequest({ from: 'Y', to: 'Z' }, 'Dan', PACK), false);
   assert.equal(isValidMergeRequest(null, 'Dan', PACK), false);
   assert.equal(isValidMergeRequest({ from: 'Y', to: 'X' }, null, PACK), false);
+});
+
+// --- picker result shape (op-abq) -------------------------------------------
+
+test('isPickerResult: accepts a real result', () => {
+  assert.equal(isPickerResult({ actorIds: [], journalIds: ['a'], folderIds: [], macros: true }), true);
+});
+test('isPickerResult: rejects the substituted action name, false, null, undefined', () => {
+  assert.equal(isPickerResult('cancel'), false);
+  assert.equal(isPickerResult(false), false);
+  assert.equal(isPickerResult(null), false);
+  assert.equal(isPickerResult(undefined), false);
+});
+test('isPickerResult: rejects a result missing or mangling its lists', () => {
+  assert.equal(isPickerResult({}), false);
+  assert.equal(isPickerResult({ actorIds: [], journalIds: [] }), false);
+  assert.equal(isPickerResult({ actorIds: [], journalIds: [], folderIds: 'x' }), false);
+  assert.equal(isPickerResult({ actorIds: {}, journalIds: [], folderIds: [] }), false);
+});
+
+// --- folder flags deferred past member import (op-ckb) ----------------------
+
+test('splitFolderFlagsForImport: creation carries only the omnipresence scope, the rest is deferred', () => {
+  const own = { id: 'R', enrolled: true };
+  const { initial, deferred } = splitFolderFlagsForImport(
+    { 'mej-campaign-companion': { campaign: { id: 'c' } }, core: { sheetClass: 'x' }, omnipresence: { stale: true } }, own);
+  assert.deepEqual(initial, { omnipresence: own });
+  assert.deepEqual(deferred, { 'mej-campaign-companion': { campaign: { id: 'c' } }, core: { sheetClass: 'x' } });
+});
+test('splitFolderFlagsForImport: no other modules means nothing deferred', () => {
+  assert.equal(splitFolderFlagsForImport({}, { id: 'R' }).deferred, null);
+  assert.equal(splitFolderFlagsForImport(undefined, { id: 'R' }).deferred, null);
+  assert.equal(splitFolderFlagsForImport({ omnipresence: { x: 1 } }, { id: 'R' }).deferred, null);
+});
+test('splitFolderFlagsForImport: does not mutate or alias its input', () => {
+  const flags = { m: { a: { b: 1 } } };
+  const { deferred } = splitFolderFlagsForImport(flags, { id: 'R' });
+  deferred.m.a.b = 2;
+  assert.equal(flags.m.a.b, 1);
+});
+
+// --- never push a folder whose flags are still deferred ---------------------
+
+test('deferred subfolder: a local->pack diff against a marked pack folder would strip the other module flags', () => {
+  const base = { id: 'S', parentId: 'R', name: 'Sub', color: null, sorting: 'a', sort: 0 };
+  const root = { id: 'R', parentId: null, name: 'Camp', color: null, sorting: 'a', sort: 0, flags: {} };
+  // Just created locally with only the omnipresence scope: portable flags are {}.
+  const local = [root, { ...base, flags: {} }];
+  // The marked pack copy still carries the other module's flags.
+  const pack = [root, { ...base, flags: { [CC]: { campaign: { id: 'c' } } } }];
+  const push = diffFolderTree(local, pack).toUpdate;
+  assert.deepEqual(push.map(n => n.id), ['S']);
+  assert.deepEqual(push[0].flags, {}, 'premise: the unguarded push rewrites the pack folder flagless');
+  // The guard names the folder, so the caller never reaches the diff.
+  assert.deepEqual(deferredFoldersInTree(pack, local, new Set(['S'])), ['S']);
+  // Once the deferred flags are applied locally the diff is empty and nothing is blocked.
+  const applied = [root, { ...base, flags: mergeFolderFlags(pack[1].flags, {}) }];
+  assert.deepEqual(diffFolderTree(applied, pack).toUpdate, []);
+  assert.deepEqual(deferredFoldersInTree(pack, applied, new Set()), []);
+});
+test('deferredFoldersInTree: only pending ids that belong to this tree block it', () => {
+  const n = id => ({ id, parentId: null, name: id, flags: {} });
+  assert.deepEqual(deferredFoldersInTree([n('R'), n('A')], [n('R')], new Set(['X', 'A'])), ['A']);
+  assert.deepEqual(deferredFoldersInTree([n('R')], [n('R'), n('B')], new Set(['B'])), ['B']);
+  assert.deepEqual(deferredFoldersInTree([n('R')], [n('R')], new Set(['X'])), []);
+  assert.deepEqual(deferredFoldersInTree([n('R')], [n('R')], undefined), []);
+});
+
+// --- per-id push chains (op-5cc) --------------------------------------------
+
+test('runChained: tasks for one key run one after another, in call order', async () => {
+  const chains = new Map();
+  const log = [];
+  const task = (name, ms) => async () => { log.push(`start ${name}`); await new Promise(r => setTimeout(r, ms)); log.push(`end ${name}`); return name; };
+  const results = await Promise.all([
+    runChained(chains, 'k', task('a', 20)), runChained(chains, 'k', task('b', 1)), runChained(chains, 'k', task('c', 1))
+  ]);
+  assert.deepEqual(results, ['a', 'b', 'c']);
+  assert.deepEqual(log, ['start a', 'end a', 'start b', 'end b', 'start c', 'end c']);
+});
+test('runChained: different keys do not wait for each other', async () => {
+  const chains = new Map();
+  const log = [];
+  const slow = runChained(chains, 'k1', async () => { await new Promise(r => setTimeout(r, 30)); log.push('slow'); });
+  await runChained(chains, 'k2', async () => { log.push('fast'); });
+  await slow;
+  assert.deepEqual(log, ['fast', 'slow']);
+});
+test('runChained: a failed task rejects its own caller only and the chain continues', async () => {
+  const chains = new Map();
+  const first = runChained(chains, 'k', async () => { throw new Error('boom'); });
+  const second = runChained(chains, 'k', async () => 'ok');
+  await assert.rejects(first, /boom/);
+  assert.equal(await second, 'ok');
+});
+test('runChained: the map is emptied when the chain drains', async () => {
+  const chains = new Map();
+  await Promise.all([runChained(chains, 'k', async () => 1), runChained(chains, 'k', async () => 2)]);
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(chains.size, 0);
 });
