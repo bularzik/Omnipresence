@@ -290,15 +290,51 @@ test('decidePushBinding: a forbidden id is refused where a new enrollment would 
   assert.equal(decidePushBinding({ ...base, binding: { type: 'Actor', id: 'zz' }, forbidden: true }), 'refuse');
 });
 
-test('adoptAllowed: a forbidden id is never adopted on a player\'s behalf', () => {
+test('adoptAllowed: a forbidden id is never adopted when no shared copy exists', () => {
+  const noCopy = {
+    binding: null, boundDocCarriesId: false,
+    copy: { exists: false, ownerName: null, mergedInto: null },
+    docOwner: { name: 'Alice', isGM: false }, selected: true, enrolled: true, otherCarrier: false
+  };
+  assert.equal(adoptAllowedX({ ...noCopy, forbidden: false }), false);
+  assert.equal(adoptAllowedX({ ...noCopy, forbidden: true }), false);
+});
+
+test('adoptAllowed: a pair-referenced id whose shared copy exists is adopted exactly like an unreferenced one', () => {
   const ok = {
     binding: null, boundDocCarriesId: false,
     copy: { exists: true, ownerName: 'Alice', mergedInto: null },
     docOwner: { name: 'Alice', isGM: false }, selected: true, enrolled: true, otherCarrier: false
   };
   assert.equal(adoptAllowedX(ok), true);
-  assert.equal(adoptAllowedX({ ...ok, forbidden: false }), true);
-  assert.equal(adoptAllowedX({ ...ok, forbidden: true }), false);
+  assert.equal(adoptAllowedX({ ...ok, forbidden: true }), true);                     // player-imported linked character
+  // every pre-existing rule still applies to it
+  assert.equal(adoptAllowedX({ ...ok, forbidden: true, otherCarrier: true }), false);
+  assert.equal(adoptAllowedX({ ...ok, forbidden: true, docOwner: { name: 'Mallory', isGM: false } }), false);
+  assert.equal(adoptAllowedX({ ...ok, forbidden: true, binding: { type: 'Actor', id: 'x' }, boundDocCarriesId: true }), false);
+});
+
+test('decidePushBinding: a referenced id with a shared copy is decided as an unreferenced one', () => {
+  const base = { binding: null, docType: 'Actor', docId: 'a1', copyExists: true, otherCarrier: false };
+  assert.equal(decidePushBinding({ ...base, forbidden: true }), decidePushBinding(base));
+  assert.equal(decidePushBinding({ ...base, forbidden: true }), 'refuse');           // unbound + copy: adopt decides
+});
+
+test('buildBindings: a forbidden id carried once is bound when its shared copy exists, listed when it does not', () => {
+  const carriers = [{ omniId: 'ref', type: 'Actor', id: 'a1' }, { omniId: 'ref2', type: 'Actor', id: 'a3' }, { omniId: 'free', type: 'Actor', id: 'a2' }];
+  const out = buildBindings(carriers, id => id.startsWith('ref'), id => id === 'ref');
+  assert.deepEqual(Object.keys(out.bindings).sort(), ['free', 'ref']);              // same as unreferenced
+  assert.deepEqual(out.duplicates, { ref2: [{ type: 'Actor', id: 'a3' }] });
+  // a scan that could not confirm any copy keeps every referenced id forbidden
+  assert.deepEqual(Object.keys(buildBindings(carriers, id => id.startsWith('ref'), () => false).bindings), ['free']);
+});
+
+test('resolveDuplicateBindings: a forbidden id with a shared copy resolves as an unreferenced one', () => {
+  const dups = { ref: [{ type: 'Actor', id: 'a1' }], ref2: [{ type: 'Actor', id: 'a3' }] };
+  const carriers = [{ omniId: 'ref', type: 'Actor', id: 'a1', enrolled: true }, { omniId: 'ref2', type: 'Actor', id: 'a3', enrolled: true }];
+  const out = resolveDuplicateBindings(dups, carriers, id => id.startsWith('ref'), id => id === 'ref');
+  assert.deepEqual(Object.keys(out.bind), ['ref']);
+  assert.deepEqual(out.remaining.ref2, [{ type: 'Actor', id: 'a3' }]);
 });
 
 test('buildBindings: a forbidden id carried once is not bound, it is listed for the GM; others are unchanged', () => {
@@ -317,6 +353,11 @@ test('resolveDuplicateBindings: a forbidden id is never bound automatically, eve
   const out = resolveDuplicateBindings(dups, carriers, id => id === 'ref');
   assert.deepEqual(Object.keys(out.bind), ['free']);
   assert.deepEqual(out.remaining.ref, [{ type: 'Actor', id: 'a1' }]);
+});
+
+test('pushRefusalRecord: a referenced id with a shared copy is recorded exactly as an unreferenced one', () => {
+  const input = { omniId: 'ref', bound: false, copyExists: true, doc: { type: 'Actor', id: 'a1' }, others: [] };
+  assert.deepEqual(pushRefusalRecord({ ...input, forbidden: true }), pushRefusalRecord(input));
 });
 
 test('pushRefusalRecord: a forbidden refusal is listed for the GM even with no shared copy and no other carrier', () => {

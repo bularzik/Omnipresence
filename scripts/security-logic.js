@@ -13,12 +13,21 @@
  *   genuinely new enrollment (no copy anywhere) — bind, then proceed;
  *   refuse: bound to another doc, or unbound while a copy already exists.
  */
+/**
+ * A pair-referenced id is refused for auto-binding only while no shared
+ * same-system copy of it is confirmed. Where a copy exists the pre-existing
+ * rules decide who may be bound, exactly as before the cross-system feature.
+ */
+export function bindRefusedAsReferenced({ forbidden, copyExists }) {
+  return !!forbidden && !copyExists;
+}
+
 export function decidePushBinding({ binding, docType, docId, copyExists, otherCarrier = false, forbidden = false }) {
   if (binding) return binding.type === docType && binding.id === docId ? 'proceed' : 'refuse';
   // An id a cross-system pair record references is never bound just because a
   // document carries it (a player can stamp any id): only the link flow itself
   // or a GM import binds it.
-  if (forbidden) return 'refuse';
+  if (bindRefusedAsReferenced({ forbidden, copyExists })) return 'refuse';
   // Unbound: a second local document carrying the id may be a forgery racing
   // the real owner's first push, so neither binds until a GM settles it.
   return copyExists || otherCarrier ? 'refuse' : 'bind';
@@ -53,11 +62,11 @@ export function pullAllowed({ bindingsBuilt, binding, docId, docType }) {
  * @param {boolean} p.selected the id is on that player's list for this world
  * @param {boolean} p.enrolled the document is enrolled here
  * @param {boolean} p.otherCarrier another local document carries the id
- * @param {boolean} [p.forbidden] a pair record references the id: never adopted
+ * @param {boolean} [p.forbidden] a pair record references the id: not adopted unless a shared copy exists
  * @returns {boolean}
  */
 export function adoptAllowed({ binding, boundDocCarriesId, copy, docOwner, selected, enrolled, otherCarrier, forbidden = false }) {
-  if (forbidden) return false;
+  if (bindRefusedAsReferenced({ forbidden, copyExists: copy?.exists })) return false;
   if (binding && boundDocCarriesId) return false;
   if (!copy?.exists || copy.mergedInto || !copy.ownerName) return false;
   if (!docOwner || docOwner.isGM || docOwner.name !== copy.ownerName) return false;
@@ -71,7 +80,7 @@ export function adoptAllowed({ binding, boundDocCarriesId, copy, docOwner, selec
  * @param {Array<{omniId: string, type: string, id: string}>} carriers
  * @returns {{bindings: Object<string, {type: string, id: string}>, duplicates: Object<string, Array<{type: string, id: string}>>}}
  */
-export function buildBindings(carriers, isForbidden = () => false) {
+export function buildBindings(carriers, isForbidden = () => false, hasCopy = () => false) {
   const byOmni = new Map();
   for (const c of carriers) {
     if (!c?.omniId) continue;
@@ -82,7 +91,7 @@ export function buildBindings(carriers, isForbidden = () => false) {
   const duplicates = {};
   for (const [omniId, docs] of byOmni) {
     // A forbidden id (referenced by a pair record) is listed, never auto-bound.
-    if (docs.length === 1 && !isForbidden(omniId)) bindings[omniId] = docs[0];
+    if (docs.length === 1 && !bindRefusedAsReferenced({ forbidden: isForbidden(omniId), copyExists: hasCopy(omniId) })) bindings[omniId] = docs[0];
     else duplicates[omniId] = docs;
   }
   return { bindings, duplicates };
@@ -171,7 +180,7 @@ export function pushRefusalRecord({ omniId, bound, copyExists, doc, others, forb
   if (bound) return null;
   const docs = [{ type: doc.type, id: doc.id }, ...others.map(({ type, id }) => ({ type, id }))];
   if (copyExists) return [...docs, { type: 'SharedCopy', id: omniId }];
-  return others.length || forbidden ? docs : null;
+  return others.length || bindRefusedAsReferenced({ forbidden, copyExists }) ? docs : null;
 }
 
 /**
@@ -213,7 +222,7 @@ export function mergeDuplicateRecord(existing, docs) {
  * @param {Array<{omniId: string, type: string, id: string, enrolled: boolean}>} carriers
  * @returns {{bind: Object<string, {type: string, id: string}>, remaining: Object<string, Array<{type: string, id: string}>>}}
  */
-export function resolveDuplicateBindings(duplicates, carriers, isForbidden = () => false) {
+export function resolveDuplicateBindings(duplicates, carriers, isForbidden = () => false, hasCopy = () => false) {
   const bind = {};
   const remaining = {};
   const rows = list => list.map(c => ({ type: c.type, id: c.id }));
@@ -225,7 +234,7 @@ export function resolveDuplicateBindings(duplicates, carriers, isForbidden = () 
       continue;
     }
     if (live.length === 0) continue;
-    if (enrolled.length === 1 && !isForbidden(omniId)) bind[omniId] = { type: enrolled[0].type, id: enrolled[0].id };
+    if (enrolled.length === 1 && !bindRefusedAsReferenced({ forbidden: isForbidden(omniId), copyExists: hasCopy(omniId) })) bind[omniId] = { type: enrolled[0].type, id: enrolled[0].id };
     else remaining[omniId] = rows(enrolled.length ? enrolled : live);
   }
   return { bind, remaining };

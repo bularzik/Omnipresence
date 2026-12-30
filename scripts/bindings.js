@@ -316,21 +316,23 @@ export class Bindings {
    */
   static async build() {
     if (game.settings.get('omnipresence', this.BUILT)) return false;
-    const { bindings, duplicates } = buildBindings(this._carriers(), id => this._forbidsAutoBind(id));
+    // One scan serves both the bind guard (a referenced id with a shared copy is
+    // bound as before) and the duplicate marking. null = the scan failed.
+    let withCopy = null;
+    try {
+      withCopy = await this._sharedCopyIds();
+    } catch (err) {
+      // Fail closed: with the scan unknown, treat every set as having a copy for
+      // the duplicate marking (nothing sharing an id is bound), and treat no
+      // referenced id as having one (they stay forbidden). The build still finishes.
+      console.error('Omnipresence | shared-copy scan failed during the bindings build; no shared id is bound', err);
+    }
+    const { bindings, duplicates } = buildBindings(
+      this._carriers(), id => this._forbidsAutoBind(id), id => !!withCopy?.has(id)
+    );
     const existing = game.settings.get('omnipresence', this.SETTING) ?? {};
     const fresh = Object.fromEntries(Object.entries(bindings).filter(([k]) => !(k in existing)));
     await this._write(fresh);
-    let withCopy = new Set();
-    if (Object.keys(duplicates).length) {
-      try {
-        withCopy = await this._sharedCopyIds();
-      } catch (err) {
-        // Fail closed: with the scan unknown, treat every set as having a
-        // copy, so nothing sharing an id is bound and the build still finishes.
-        console.error('Omnipresence | shared-copy scan failed during the bindings build; no shared id is bound', err);
-        withCopy = null;
-      }
-    }
     await game.settings.set('omnipresence', this.DUPLICATES, markUpgradeDuplicates(duplicates, withCopy));
     await game.settings.set('omnipresence', this.BUILT, true);
     return true;
@@ -504,7 +506,16 @@ export class Bindings {
     if (!game.user.isGM) return;
     const recorded = game.settings.get('omnipresence', this.DUPLICATES) ?? {};
     if (!Object.keys(recorded).length) return;
-    const { bind, remaining } = resolveDuplicateBindings(recorded, this._carriers(), id => this._forbidsAutoBind(id));
+    // A referenced id is held back only while no shared copy of it is confirmed.
+    let withCopy = null;
+    if (Object.keys(recorded).some(id => this._forbidsAutoBind(id))) {
+      try { withCopy = await this._sharedCopyIds(); } catch (err) {
+        console.error('Omnipresence | shared-copy scan failed; referenced ids stay unbound', err);
+      }
+    }
+    const { bind, remaining } = resolveDuplicateBindings(
+      recorded, this._carriers(), id => this._forbidsAutoBind(id), id => !!withCopy?.has(id)
+    );
     await this._write(bind);
     await game.settings.set('omnipresence', this.DUPLICATES, remaining);
     for (const [omniId, target] of Object.entries(bind)) await this._readmit(omniId, target);
@@ -530,6 +541,8 @@ export class Bindings {
       return {
         omniId,
         sharedCopy: docs.some(d => d.type === 'SharedCopy'),
+        // The id belongs to a linked cross-system pair: handing it to the wrong document breaks the link.
+        linkedPair: this._forbidsAutoBind(omniId),
         docs: docs.map(({ type, id }) => {
           if (type === 'SharedCopy') return { type: i18n('sharedCopy'), name: i18n('sharedCopyName') };
           const i = local.findIndex(l => l.type === type && l.id === id);
