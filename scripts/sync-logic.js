@@ -851,3 +851,23 @@ export function isPickerResult(result) {
     && Array.isArray(result.journalIds)
     && Array.isArray(result.folderIds);
 }
+
+/**
+ * Split a folder's flags for creation from the shared pack. Other modules
+ * react to a folder appearing with their flags already set (a campaign folder
+ * makes Campaign Companion create its own Notes journal), so a folder is
+ * created carrying only omnipresence's own scope; every other module's scope
+ * is returned as `deferred` and applied once the member journals are in.
+ * `deferred` is null when there is nothing to apply. Input not mutated.
+ * @param {object} localizedFlags portable flags, links already localized
+ * @param {object} omnipresenceScope the omnipresence flag scope to create with
+ * @returns {{initial: object, deferred: object|null}}
+ */
+export function splitFolderFlagsForImport(localizedFlags, omnipresenceScope) {
+  const others = structuredClone(localizedFlags ?? {});
+  delete others.omnipresence;
+  return {
+    initial: { omnipresence: structuredClone(omnipresenceScope) },
+    deferred: Object.keys(others).length ? others : null
+  };
+}

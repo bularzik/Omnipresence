@@ -11,6 +11,7 @@ import {
   resolveTombstoneAction,
   portableFolderFlags,
   mergeFolderFlags,
+  splitFolderFlagsForImport,
   withLocalStats,
   canonicalizeLinks,
   localizeLinks,
@@ -657,14 +658,21 @@ export class FolderSync {
         if (!writer) continue; // players cannot create or edit folders; one GM writes
 
         // 2. / 3. Import the tree, or make the local tree match the pack.
-        if (!root) root = await this._importTree(packRoot, rootId, ownerName);
-        else {
-          await this._applyTree(root, rootId);
-          await this._pushFlagsToUnmarkedPack(root, rootId);
-        }
+        // Other modules' flags on folders created here are held back until
+        // the members are in (op-ckb), and applied even if that fails.
+        const deferred = [];
+        try {
+          if (!root) root = await this._importTree(packRoot, rootId, ownerName, deferred);
+          else {
+            await this._applyTree(root, rootId, deferred);
+            await this._pushFlagsToUnmarkedPack(root, rootId);
+          }
 
-        // 6. Members.
-        await this._reconcileMembers(root, rootId, packRoot, compDocs);
+          // 6. Members.
+          await this._reconcileMembers(root, rootId, packRoot, compDocs);
+        } finally {
+          await this._applyDeferredFlags(deferred);
+        }
       } catch (err) {
         console.error('Omnipresence | folder reconcile failed for', packRoot.name, err);
         ui.notifications.warn(game.i18n.format('OMNIPRESENCE.notifications.syncFailed', { name: packRoot.name }));
@@ -693,18 +701,18 @@ export class FolderSync {
   }
 
   /** Create the root at the top level plus its subfolders, stamped, and register it. */
-  static async _importTree(packRoot, rootId, ownerName) {
+  static async _importTree(packRoot, rootId, ownerName, deferred = []) {
     const nodes = this._packTreeNodes(rootId); // parents first
     const omniToLocal = LinkRewriter.buildOmniToLocal();
     const localByOmni = new Map();
     for (const node of nodes) {
       const isRoot = node.id === rootId;
-      const flags = {
-        ...this._localizeFolderFlags(node.flags, omniToLocal),
-        omnipresence: isRoot
+      const { initial: flags, deferred: otherFlags } = splitFolderFlagsForImport(
+        this._localizeFolderFlags(node.flags, omniToLocal),
+        isRoot
           ? { id: rootId, enrolled: true, root: true, ownerName, syncedAt: new Date().toISOString() }
           : { id: node.id, rootId }
-      };
+      );
       const created = await this._FolderClass.create({
         name: node.name,
         type: FOLDER_TYPE,
@@ -715,10 +723,25 @@ export class FolderSync {
         flags
       }, { omnipresenceInternal: true });
       localByOmni.set(node.id, created.id);
+      if (otherFlags) deferred.push({ folder: created, flags: otherFlags });
       await Bindings.bind(created);
     }
     await this._setRegistry(rootId, true);
     return game.folders.get(localByOmni.get(rootId));
+  }
+
+  /**
+   * Apply the other modules' flags held back at folder creation, one update
+   * per folder. A failure on one folder is logged and does not stop the rest.
+   */
+  static async _applyDeferredFlags(deferred) {
+    for (const { folder, flags } of deferred) {
+      try {
+        if (game.folders.get(folder.id)) await folder.update({ flags }, { omnipresenceInternal: true });
+      } catch (err) {
+        console.error('Omnipresence | could not apply module flags to', folder.name, err);
+      }
+    }
   }
 
   static _localFoldersByOmni() {
@@ -738,7 +761,7 @@ export class FolderSync {
    * is moved to the root first (members are reconciled right after, where
    * tombstones decide their fate), never deleted here.
    */
-  static async _applyTree(root, rootId) {
+  static async _applyTree(root, rootId, deferred = []) {
     const { toCreate, toUpdate, toDelete } =
       diffFolderTree(this._packTreeNodes(rootId), this._localTreeNodes(root));
     // One map, kept current as folders are created (parents come first).
@@ -746,6 +769,8 @@ export class FolderSync {
     const omniToLocal = LinkRewriter.buildOmniToLocal();
     for (const node of toCreate) {
       if (node.id === rootId) continue;
+      const { initial, deferred: otherFlags } = splitFolderFlagsForImport(
+        this._localizeFolderFlags(node.flags, omniToLocal), { id: node.id, rootId });
       const created = await this._FolderClass.create({
         name: node.name,
         type: FOLDER_TYPE,
@@ -753,9 +778,10 @@ export class FolderSync {
         sorting: node.sorting,
         sort: node.sort,
         folder: (local.get(node.parentId) ?? root).id,
-        flags: { ...this._localizeFolderFlags(node.flags, omniToLocal), omnipresence: { id: node.id, rootId } }
+        flags: initial
       }, { omnipresenceInternal: true });
       if (created) {
+        if (otherFlags) deferred.push({ folder: created, flags: otherFlags });
         local.set(node.id, created);
         await Bindings.bind(created);
       }
@@ -896,8 +922,13 @@ export class FolderSync {
     const packRoot = pack.folders.get(rootId);
     if (!packRoot) return;
     const compDocs = await pack.getDocuments();
-    await this._applyTree(root, rootId);
-    await this._reconcileMembers(root, rootId, packRoot, compDocs);
+    const deferred = [];
+    try {
+      await this._applyTree(root, rootId, deferred);
+      await this._reconcileMembers(root, rootId, packRoot, compDocs);
+    } finally {
+      await this._applyDeferredFlags(deferred);
+    }
     for (const journal of this.members(root)) {
       const omniId = journal.getFlag('omnipresence', 'id');
       const comp = compDocs.find(d => d.getFlag('omnipresence', 'id') === omniId);

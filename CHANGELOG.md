@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Importing a Campaign Companion campaign no longer adds an extra Notes
+  journal.** A synced folder is now created without other modules' flags, its
+  journals are imported, and only then are those flags applied, so a module
+  that reacts to a flagged folder appearing (such as Campaign Companion
+  creating its own Notes journal) finds the journal already there. Existing
+  duplicates are not merged; see the README for how to clean them up.
 - **Cancel in the document picker no longer counts as accepting.** Clicking
   Cancel (or closing the window) at first sync used to mark you as set up with
   nothing chosen, so you were never asked again; in Manage synced documents it

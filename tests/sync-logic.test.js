@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest, isPickerResult } from '../scripts/sync-logic.js';
+import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest, isPickerResult, splitFolderFlagsForImport } from '../scripts/sync-logic.js';
 
 const T0 = '2026-06-14T10:00:00.000Z';
 const T1 = '2026-06-14T11:00:00.000Z';
@@ -1134,4 +1134,25 @@ test('isPickerResult: rejects a result missing or mangling its lists', () => {
   assert.equal(isPickerResult({ actorIds: [], journalIds: [] }), false);
   assert.equal(isPickerResult({ actorIds: [], journalIds: [], folderIds: 'x' }), false);
   assert.equal(isPickerResult({ actorIds: {}, journalIds: [], folderIds: [] }), false);
+});
+
+// --- folder flags deferred past member import (op-ckb) ----------------------
+
+test('splitFolderFlagsForImport: creation carries only the omnipresence scope, the rest is deferred', () => {
+  const own = { id: 'R', enrolled: true };
+  const { initial, deferred } = splitFolderFlagsForImport(
+    { 'mej-campaign-companion': { campaign: { id: 'c' } }, core: { sheetClass: 'x' }, omnipresence: { stale: true } }, own);
+  assert.deepEqual(initial, { omnipresence: own });
+  assert.deepEqual(deferred, { 'mej-campaign-companion': { campaign: { id: 'c' } }, core: { sheetClass: 'x' } });
+});
+test('splitFolderFlagsForImport: no other modules means nothing deferred', () => {
+  assert.equal(splitFolderFlagsForImport({}, { id: 'R' }).deferred, null);
+  assert.equal(splitFolderFlagsForImport(undefined, { id: 'R' }).deferred, null);
+  assert.equal(splitFolderFlagsForImport({ omnipresence: { x: 1 } }, { id: 'R' }).deferred, null);
+});
+test('splitFolderFlagsForImport: does not mutate or alias its input', () => {
+  const flags = { m: { a: { b: 1 } } };
+  const { deferred } = splitFolderFlagsForImport(flags, { id: 'R' });
+  deferred.m.a.b = 2;
+  assert.equal(flags.m.a.b, 1);
 });
