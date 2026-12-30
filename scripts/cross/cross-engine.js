@@ -373,11 +373,12 @@ export class CrossEngine {
    */
   static async declinePending(pairId) {
     if (!game.user.isGM) throw new Error('Only a GM can decline a linked character.');
-    const outcome = await this._enqueue(async () => {
-      const decision = pendingDeclineOutcome(await LinkStore.get(pairId));
-      if (decision !== 'remove') return decision;
+    let outcome = 'gone';
+    await this._enqueue(async () => {
+      outcome = pendingDeclineOutcome(await LinkStore.get(pairId));
+      if (outcome !== 'remove') return;
       await LinkStore.remove(pairId);
-      return 'removed';
+      outcome = 'removed';
     });
     await this.refreshIndex();
     return outcome;
