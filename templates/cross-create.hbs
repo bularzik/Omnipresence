@@ -17,6 +17,7 @@
   <h3 class="omnipresence-section">{{localize "OMNIPRESENCE.cross.create.fixed"}}</h3>
   <p class="omnipresence-cross-fixed">{{localize "OMNIPRESENCE.cross.create.levelLine" level=level items=itemCount}}</p>
   <p class="notes">{{#each scores}}{{this.key}} {{this.value}}{{#unless @last}} · {{/unless}}{{/each}}</p>
+  {{#if unconfirmed}}<p class="notes omnipresence-cross-unconfirmed">{{unconfirmed}}</p>{{/if}}
   <footer class="form-footer">
     <button type="button" data-action="create" {{#unless ready}}disabled{{/unless}}><i class="fas fa-user-plus"></i> {{localize "OMNIPRESENCE.cross.create.confirm"}}</button>
   </footer>
