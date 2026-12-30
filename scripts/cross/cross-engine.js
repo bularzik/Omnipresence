@@ -99,7 +99,6 @@ export class CrossEngine {
       this.linkIndex = nextIndex; this.recordCache = nextCache; this.pendingHere = 0;
       this.referencedIds = referenced;
       this.indexLoaded = true;
-      Bindings.recoverSnapshot().catch(err => console.error('Omnipresence | first-build recovery failed', err));
       return;
     }
     // Assigned only after the await: a directory re-render while the pack is read
@@ -120,8 +119,6 @@ export class CrossEngine {
     this.referencedIds = referenced;
     this.indexLoaded = true;
     this.pendingHere = nextPending;
-    // A first bindings build that ran without the index binds its remembered carriers now.
-    Bindings.recoverSnapshot().catch(err => console.error('Omnipresence | first-build recovery failed', err));
     // The directory's pending-characters button follows the count.
     if (previousPending !== this.pendingHere) ui.actors?.render();
     Hooks.callAll('omnipresence.crossIndexRefreshed');

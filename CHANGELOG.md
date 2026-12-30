@@ -36,13 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The crossing screen no longer keeps an old suggested value as if you had
   typed it.** After Dismiss re-draws the rows, a row you had not edited shows its
   new suggestion; only values, ticks and "create as" choices you changed stay.
-- **A failed link-index read no longer leaves every shared id to a manual
-  "Keep this one".** When a world upgraded from before 0.10.0 could not read the
-  linked-characters pack at its first login, nothing was bound. The read is now
-  retried a few times, and if it still fails the first build stays strict (no
-  id is bound, the binding rules are in force) while the characters it would
-  have bound are remembered; they are bound once the index loads, but only if
-  each is still the only document carrying its id.
+- **A failed link-index read is retried, and the GM is told if it still fails.**
+  The linked-characters pack is now read up to three times at login before the
+  first bindings build of an upgraded world. If it still cannot be read, ids the
+  build cannot check are not bound (as before) and a notice tells the GM to use
+  "Keep this one" in the Omnipresence dashboard.
 - **Creating a linked character no longer deletes it when the link's state is
   unknown.** If saving the link failed and the record could not be read back
   either, the new character is kept (the write may have landed) and the GM is
