@@ -11,6 +11,13 @@ test.beforeAll(async () => {
   ctx = await browser.newContext();
   page = await ctx.newPage();
   await loginToFoundry(page, 'Gamemaster');
+  // game.ready fires before the module's own ready hook has reached its
+  // Onboarding.ensureOnboarded() call (it first loads the cross-system index).
+  // That call must see the real, onboarded state: if it lands inside a test's
+  // patch window below, it opens a second, stray picker, and the test then
+  // waits forever for a dialog nobody dismisses. Let the ready hooks settle,
+  // as the other specs that touch login-time behaviour do.
+  await page.waitForTimeout(2500);
 });
 test.afterAll(async () => { await ctx?.close(); await browser?.close(); });
 
