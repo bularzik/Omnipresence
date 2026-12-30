@@ -320,20 +320,26 @@ test('decidePushBinding: a referenced id with a shared copy is decided as an unr
   assert.equal(decidePushBinding({ ...base, forbidden: true }), 'refuse');           // unbound + copy: adopt decides
 });
 
-test('buildBindings: a forbidden id carried once is bound when its shared copy exists, listed when it does not', () => {
+test('buildBindings: a forbidden id carried once is listed, never bound, with or without a shared copy', () => {
   const carriers = [{ omniId: 'ref', type: 'Actor', id: 'a1' }, { omniId: 'ref2', type: 'Actor', id: 'a3' }, { omniId: 'free', type: 'Actor', id: 'a2' }];
-  const out = buildBindings(carriers, id => id.startsWith('ref'), id => id === 'ref');
-  assert.deepEqual(Object.keys(out.bindings).sort(), ['free', 'ref']);              // same as unreferenced
-  assert.deepEqual(out.duplicates, { ref2: [{ type: 'Actor', id: 'a3' }] });
-  // a scan that could not confirm any copy keeps every referenced id forbidden
-  assert.deepEqual(Object.keys(buildBindings(carriers, id => id.startsWith('ref'), () => false).bindings), ['free']);
+  const out = buildBindings(carriers, id => id.startsWith('ref'));
+  assert.deepEqual(Object.keys(out.bindings), ['free']);
+  assert.deepEqual(out.duplicates, { ref: [{ type: 'Actor', id: 'a1' }], ref2: [{ type: 'Actor', id: 'a3' }] });
+  // with a shared copy of 'ref' the upgrade marking adds the SharedCopy marker
+  const marked = markUpgradeDuplicates(out.duplicates, new Set(['ref']));
+  assert.deepEqual(marked.ref, [{ type: 'Actor', id: 'a1' }, { type: 'SharedCopy', id: 'ref' }]);
+  assert.deepEqual(marked.ref2, [{ type: 'Actor', id: 'a3' }]);
 });
 
-test('resolveDuplicateBindings: a forbidden id with a shared copy resolves as an unreferenced one', () => {
-  const dups = { ref: [{ type: 'Actor', id: 'a1' }], ref2: [{ type: 'Actor', id: 'a3' }] };
-  const carriers = [{ omniId: 'ref', type: 'Actor', id: 'a1', enrolled: true }, { omniId: 'ref2', type: 'Actor', id: 'a3', enrolled: true }];
+test('resolveDuplicateBindings: a forbidden id is never bound by uniqueness; a shared copy adds the SharedCopy marker', () => {
+  const dups = { ref: [{ type: 'Actor', id: 'a1' }], ref2: [{ type: 'Actor', id: 'a3' }], free: [{ type: 'Actor', id: 'a2' }] };
+  const carriers = [
+    { omniId: 'ref', type: 'Actor', id: 'a1', enrolled: true }, { omniId: 'ref2', type: 'Actor', id: 'a3', enrolled: true },
+    { omniId: 'free', type: 'Actor', id: 'a2', enrolled: true }
+  ];
   const out = resolveDuplicateBindings(dups, carriers, id => id.startsWith('ref'), id => id === 'ref');
-  assert.deepEqual(Object.keys(out.bind), ['ref']);
+  assert.deepEqual(Object.keys(out.bind), ['free']);
+  assert.deepEqual(out.remaining.ref, [{ type: 'Actor', id: 'a1' }, { type: 'SharedCopy', id: 'ref' }]);
   assert.deepEqual(out.remaining.ref2, [{ type: 'Actor', id: 'a3' }]);
 });
 

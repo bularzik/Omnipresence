@@ -80,7 +80,7 @@ export function adoptAllowed({ binding, boundDocCarriesId, copy, docOwner, selec
  * @param {Array<{omniId: string, type: string, id: string}>} carriers
  * @returns {{bindings: Object<string, {type: string, id: string}>, duplicates: Object<string, Array<{type: string, id: string}>>}}
  */
-export function buildBindings(carriers, isForbidden = () => false, hasCopy = () => false) {
+export function buildBindings(carriers, isForbidden = () => false) {
   const byOmni = new Map();
   for (const c of carriers) {
     if (!c?.omniId) continue;
@@ -90,8 +90,9 @@ export function buildBindings(carriers, isForbidden = () => false, hasCopy = () 
   const bindings = {};
   const duplicates = {};
   for (const [omniId, docs] of byOmni) {
-    // A forbidden id (referenced by a pair record) is listed, never auto-bound.
-    if (docs.length === 1 && !bindRefusedAsReferenced({ forbidden: isForbidden(omniId), copyExists: hasCopy(omniId) })) bindings[omniId] = docs[0];
+    // A forbidden id (referenced by a pair record) is listed, never auto-bound:
+    // uniqueness alone proves nothing, a forger can be the only carrier here.
+    if (docs.length === 1 && !isForbidden(omniId)) bindings[omniId] = docs[0];
     else duplicates[omniId] = docs;
   }
   return { bindings, duplicates };
@@ -234,7 +235,15 @@ export function resolveDuplicateBindings(duplicates, carriers, isForbidden = () 
       continue;
     }
     if (live.length === 0) continue;
-    if (enrolled.length === 1 && !bindRefusedAsReferenced({ forbidden: isForbidden(omniId), copyExists: hasCopy(omniId) })) bind[omniId] = { type: enrolled[0].type, id: enrolled[0].id };
+    // A pair-referenced id is never bound by uniqueness, copy or no copy; only
+    // adopt (player-owned), a GM import or "Keep this one" bind it. With a
+    // shared copy the row carries the SharedCopy marker.
+    if (isForbidden(omniId)) {
+      const shown = rows(enrolled.length ? enrolled : live);
+      remaining[omniId] = hasCopy(omniId) ? [...shown, { type: 'SharedCopy', id: omniId }] : shown;
+      continue;
+    }
+    if (enrolled.length === 1) bind[omniId] = { type: enrolled[0].type, id: enrolled[0].id };
     else remaining[omniId] = rows(enrolled.length ? enrolled : live);
   }
   return { bind, remaining };
