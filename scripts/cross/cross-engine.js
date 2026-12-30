@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, planLevelGrant, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, bindGuardState, buildCrossingRows, applyCrossingToRecord, planLevelGrant, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -35,6 +35,7 @@ export class CrossEngine {
     Bindings.registerBindGuard(omniId => forbidsAutoBind({
       available: this.available(), indexLoaded: this.indexLoaded, referenced: this.referencedIds.has(omniId)
     }));
+    Bindings.registerGuardState(() => bindGuardState({ available: this.available(), indexLoaded: this.indexLoaded }));
     game.settings.register('omnipresence', this.OVERRIDES_SETTING, {
       name: 'Cross-system pick overrides', scope: 'world', config: false, type: Object, default: {}
     });

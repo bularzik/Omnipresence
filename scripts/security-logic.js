@@ -154,6 +154,18 @@ export function staleBindingRecord({ omniId, boundExists, boundCarriesId, others
   return copyExists ? [...docs, { type: 'SharedCopy', id: omniId }] : docs;
 }
 
+/**
+ * Should the first bindings build run at this login? Never twice ('skip').
+ * Not while a bind guard cannot answer ('defer'): it would forbid every id, so
+ * nothing would be bound and the build would still be marked done, leaving
+ * every id to a manual "Keep this one". The next active-GM login retries.
+ * @returns {'build'|'defer'|'skip'}
+ */
+export function bindingsBuildDecision({ built = false, guardUnknown = false } = {}) {
+  if (built) return 'skip';
+  return guardUnknown ? 'defer' : 'build';
+}
+
 const BINDABLE_TYPES = ['Actor', 'JournalEntry', 'Folder'];
 
 /**

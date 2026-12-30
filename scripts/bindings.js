@@ -4,7 +4,7 @@ import { SyncEngine } from './sync-engine.js';
 import { JournalSync } from './journal-sync.js';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, pullAllowed, mergeDuplicateRecord, pushRefusalRecord,
-  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingDroppedOnDelete
+  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingDroppedOnDelete, bindingsBuildDecision
 } from './security-logic.js';
 
 // The sync flags a detached document loses: without its omni id it is an
@@ -36,6 +36,21 @@ export class Bindings {
 
   static registerBindGuard(fn) {
     this._guards.push(fn);
+  }
+
+  // Each guard may also say whether it can answer at all: fn() -> 'unknown'
+  // while it cannot (it then forbids every id), anything else otherwise.
+  static _guardStates = [];
+
+  static registerGuardState(fn) {
+    this._guardStates.push(fn);
+  }
+
+  /** Whether any registered guard cannot answer yet (a throwing one counts as unable). */
+  static _guardUnknown() {
+    return this._guardStates.some(fn => {
+      try { return fn() === 'unknown'; } catch { return true; }
+    });
   }
 
   /** Whether a registered guard forbids auto-binding `omniId`. Link flows and GM imports bind directly and never ask. */
@@ -371,11 +386,17 @@ export class Bindings {
    * set whose shared copy exists is SharedCopy-marked, so resolveDuplicates
    * never binds it — not even with one enrolled carrier. A set with no
    * shared copy follows the normal rule. Runs once per world: never after
-   * `bindingsBuilt`.
+   * `bindingsBuilt`, and not at a login where a guard cannot answer (retried at the next).
    * @returns {Promise<boolean>} true when it ran
    */
   static async build() {
-    if (game.settings.get('omnipresence', this.BUILT)) return false;
+    const decision = bindingsBuildDecision({
+      built: !!game.settings.get('omnipresence', this.BUILT), guardUnknown: this._guardUnknown()
+    });
+    if (decision === 'defer') {
+      console.warn('Omnipresence | the linked-characters index could not be loaded, so the first bindings build is postponed to the next GM login.');
+    }
+    if (decision !== 'build') return false;
     const { bindings, duplicates } = buildBindings(this._carriers(), id => this._forbidsAutoBind(id));
     const existing = game.settings.get('omnipresence', this.SETTING) ?? {};
     const fresh = Object.fromEntries(Object.entries(bindings).filter(([k]) => !(k in existing)));

@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A failed link-index read no longer wastes the first bindings build.** When a
+  world upgraded from before 0.10.0 could not read the linked-characters pack
+  at that very login, nothing was bound and the build was still marked done, so
+  every shared id needed a manual "Keep this one". The build now waits for the
+  next GM login instead.
 - **Creating a linked character no longer deletes it when the link's state is
   unknown.** If saving the link failed and the record could not be read back
   either, the new character is kept (the write may have landed) and the GM is

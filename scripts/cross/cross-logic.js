@@ -549,6 +549,18 @@ export function forbidsAutoBind({ available, indexLoaded, referenced }) {
 }
 
 /**
+ * Whether the bind guard can answer for any id: 'inactive' where the feature
+ * is off (it never forbids anything), 'unknown' while its index of pair
+ * records has not loaded (it forbids every id, failing closed), 'ready' once
+ * it can say which ids are referenced. The first bindings build waits on
+ * 'unknown' instead of binding nothing.
+ */
+export function bindGuardState({ available, indexLoaded }) {
+  if (!available) return 'inactive';
+  return indexLoaded ? 'ready' : 'unknown';
+}
+
+/**
  * May a linked side be published right now? `syncAction` is the same-system
  * sync decision for the actor (decideSyncAction), null when it is not enrolled
  * in same-system sync, and 'unknown' when it could not be determined. A pull

@@ -716,7 +716,7 @@ test('awayCreationOutcome: a save that threw whose re-read also failed is unknow
 });
 
 // ---------------------------------------------------------------- bind guard
-import { forbidsAutoBind } from '../scripts/cross/cross-logic.js';
+import { forbidsAutoBind, bindGuardState } from '../scripts/cross/cross-logic.js';
 
 test('forbidsAutoBind: referenced ids only, failing closed while the index has not loaded', () => {
   assert.equal(forbidsAutoBind({ available: false, indexLoaded: false, referenced: false }), false);   // v13 / unsupported: inert
@@ -1152,4 +1152,11 @@ test('a filed owed id missing from the current snapshot stays filed (a stale pub
   r.sides.home.owedFiled = ['c1', 'elsewhere'];
   const after = settle(r, crossHome(r).rows);
   assert.deepEqual([...after.sides.home.owedFiled].sort((a, b) => a.localeCompare(b)), ['c1', 'elsewhere']);
+});
+
+test('bindGuardState: inactive where the feature is off, unknown until the index loaded, then ready', () => {
+  assert.equal(bindGuardState({ available: false, indexLoaded: false }), 'inactive');   // v13 / unsupported: never blocks the build
+  assert.equal(bindGuardState({ available: false, indexLoaded: true }), 'inactive');
+  assert.equal(bindGuardState({ available: true, indexLoaded: false }), 'unknown');     // the index failed to load
+  assert.equal(bindGuardState({ available: true, indexLoaded: true }), 'ready');
 });

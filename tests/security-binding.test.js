@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, boundOmniToLocal, validateFolderRemoval,
   judgePendingRemoveClaim, pullAllowed, mergeDuplicateRecord, pushRefusalRecord, markUpgradeDuplicates,
-  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete
+  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete, bindingsBuildDecision
 } from '../scripts/security-logic.js';
 
 // --- Login pull rule (cross-world first-push race) --------------------------
@@ -409,4 +409,14 @@ test('bindingDroppedOnDelete: only a binding that names exactly the deleted docu
   assert.equal(bindingDroppedOnDelete({ binding: null, docType: 'Actor', docId: 'a1' }), false);
   assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', keep: true }), false); // pair-referenced
   assert.equal(bindingDroppedOnDelete({ binding: { type: 'Scene', id: 'a1' }, docType: 'Scene', docId: 'a1' }), false);
+});
+
+// --- First bindings build and a guard that cannot answer (op-eh9) ----------
+
+test('bindingsBuildDecision: the build is deferred while a guard cannot tell, and never after it ran', () => {
+  assert.equal(bindingsBuildDecision({ built: false, guardUnknown: false }), 'build');
+  assert.equal(bindingsBuildDecision({ built: false, guardUnknown: true }), 'defer');
+  assert.equal(bindingsBuildDecision({ built: true, guardUnknown: false }), 'skip');
+  assert.equal(bindingsBuildDecision({ built: true, guardUnknown: true }), 'skip');
+  assert.equal(bindingsBuildDecision({}), 'build');
 });
