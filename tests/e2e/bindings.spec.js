@@ -4,7 +4,7 @@
 // documented recovery, op-74f) must be re-bound to its new local id and keep
 // pushing. Needs only the Gamemaster.
 import { test, expect, chromium } from '@playwright/test';
-import { loginToFoundry } from './helpers.js';
+import { loginToFoundry, waitForGameReady } from './helpers.js';
 
 const NAME = 'Omni Binding Probe';
 let browser, ctx, gmPage;
@@ -107,40 +107,73 @@ test('deleting a bound actor removes its binding but keeps the shared copy', asy
     const { SyncEngine } = await import('/modules/omnipresence/scripts/sync-engine.js');
     const { Bindings } = await import('/modules/omnipresence/scripts/bindings.js');
     const pack = game.packs.get(SyncEngine.PACK_ID);
-    const actor = await Actor.create({ name: `${NAME} Gone`, type: 'npc' });
-    const omniId = await SyncRegistry.enroll(actor);
-    await SyncEngine.push(actor);
-    const before = Bindings.get(omniId);
-    await actor.delete();
-    // The delete hook queues the removal; wait for the serialized queue.
-    await Bindings._writes;
-    const after = Bindings.get(omniId);
-    const copies = (await pack.getDocuments()).filter(d => d.getFlag('omnipresence', 'id') === omniId).length;
-    return { bound: !!before, after, copies };
+    let omniId = null;
+    try {
+      const actor = await Actor.create({ name: `${NAME} Gone`, type: 'npc' });
+      omniId = await SyncRegistry.enroll(actor);
+      await SyncEngine.push(actor);
+      const before = Bindings.get(omniId);
+      await actor.delete();
+      // The delete hook queues the removal; wait for the serialized queue.
+      await Bindings._writes;
+      const after = Bindings.get(omniId);
+      const copies = (await pack.getDocuments()).filter(d => d.getFlag('omnipresence', 'id') === omniId).length;
+      return { bound: !!before, after, copies };
+    } finally {
+      // The deleted actor is gone, so the afterAll sweep cannot unenroll it: leave nothing behind.
+      if (omniId) {
+        for (const u of game.users) await SyncRegistry.removeFromSelection(u.id, 'actor', omniId).catch(() => {});
+        pack.clear();
+        for (const d of await pack.getDocuments()) if (d.getFlag('omnipresence', 'id') === omniId) await d.delete().catch(() => {});
+        await Bindings.unbind(omniId).catch(() => {});
+      }
+    }
   }, NAME);
   expect(out).toEqual({ bound: true, after: null, copies: 1 });
 });
 
-test('a stale binding is swept at GM login and a live one is kept', async () => {
-  const out = await gmPage.evaluate(async (NAME) => {
+// The sweep is wired into the login (omnipresence.js, after the reconcile), so this
+// reloads the page rather than calling sweepDeletedBindings() directly.
+test('a stale binding is swept at GM login; a live one and one whose id another document carries stay', async () => {
+  const IDS = ['omni-probe-stale', 'omni-probe-live', 'omni-probe-carried'];
+  const cleanup = () => gmPage.evaluate(async ({ NAME, IDS }) => {
+    const { SyncRegistry } = await import('/modules/omnipresence/scripts/sync-registry.js');
     const { Bindings } = await import('/modules/omnipresence/scripts/bindings.js');
-    const live = await Actor.create({ name: `${NAME} Live`, type: 'npc' });
-    await live.update({ 'flags.omnipresence.id': 'omni-probe-live' }, { omnipresenceInternal: true });
-    await Bindings.bind(live);
-    await Bindings._write({ 'omni-probe-stale': { type: 'Actor', id: 'noSuchActor0001' } });
-    // A binding whose document is gone, but another document carries the id: kept.
-    const carrier = await Actor.create({ name: `${NAME} Carrier`, type: 'npc' });
-    await carrier.update({ 'flags.omnipresence.id': 'omni-probe-carried' }, { omnipresenceInternal: true });
-    await Bindings._write({ 'omni-probe-carried': { type: 'Actor', id: 'noSuchActor0002' } });
-    const had = !!Bindings.get('omni-probe-stale');
-    // The sweep runs at login after the folder materialize step; call it directly.
-    await Bindings.sweepDeletedBindings();
-    const out = {
-      had, stale: Bindings.get('omni-probe-stale'), live: Bindings.isBoundTo(live),
-      carried: !!Bindings.get('omni-probe-carried')
-    };
-    await Bindings.unbind('omni-probe-carried');
-    return out;
-  }, NAME);
-  expect(out).toEqual({ had: true, stale: null, live: true, carried: true });
+    for (const a of game.actors.filter(a => a.name.startsWith(`${NAME} Sweep`))) await a.delete().catch(() => {});
+    for (const id of IDS) {
+      await Bindings.unbind(id).catch(() => {});
+      for (const u of game.users) await SyncRegistry.removeFromSelection(u.id, 'actor', id).catch(() => {});
+    }
+  }, { NAME, IDS });
+  let out;
+  try {
+    await gmPage.evaluate(async ({ NAME }) => {
+      const { Bindings } = await import('/modules/omnipresence/scripts/bindings.js');
+      const live = await Actor.create({ name: `${NAME} Sweep Live`, type: 'npc' });
+      await live.update({ 'flags.omnipresence.id': 'omni-probe-live' }, { omnipresenceInternal: true });
+      await Bindings.bind(live);
+      // Another probe document carries 'omni-probe-carried', whose binding points at a document that does not exist.
+      const carrier = await Actor.create({ name: `${NAME} Sweep Carrier`, type: 'npc' });
+      await carrier.update({ 'flags.omnipresence.id': 'omni-probe-carried' }, { omnipresenceInternal: true });
+      await Bindings._write({
+        'omni-probe-stale': { type: 'Actor', id: 'noSuchActor0001' },
+        'omni-probe-carried': { type: 'Actor', id: 'noSuchActor0002' }
+      });
+    }, { NAME });
+    // A fresh login runs the ready chain, which ends in the sweep.
+    await gmPage.reload();
+    await waitForGameReady(gmPage);
+    await gmPage.waitForTimeout(5_000);
+    out = await gmPage.evaluate(async ({ NAME }) => {
+      const { Bindings } = await import('/modules/omnipresence/scripts/bindings.js');
+      const live = game.actors.find(a => a.name === `${NAME} Sweep Live`);
+      return {
+        stale: Bindings.get('omni-probe-stale'), live: !!live && Bindings.isBoundTo(live),
+        carried: !!Bindings.get('omni-probe-carried')
+      };
+    }, { NAME });
+  } finally {
+    await cleanup().catch(() => {});
+  }
+  expect(out).toEqual({ stale: null, live: true, carried: true });
 });
