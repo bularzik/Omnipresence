@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   owed gain the GM left unticked now stays owed instead of coming back ticked
   once its level row is applied. The pair record keeps the level last seen and
   the gains filed as owed; older records are read as before, with no migration.
+- Linked characters: a currency crossing into a dnd5e character no longer
+  rewrites the purse as gold (3 pp, 12 gp, 40 sp used to become 46 gp). A gain
+  is added to gp; a loss is taken from gp first, then from platinum, electrum,
+  silver and copper in that order, with change given back in gp. The purse
+  never goes below zero.
 
 ## [0.10.2] - 2026-11-29
 

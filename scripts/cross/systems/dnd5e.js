@@ -26,6 +26,40 @@ export function fromGp(gp) {
   return { gp: Math.round(Number(gp) || 0) };
 }
 
+// Coin values in copper, highest first (the order a loss spills into).
+const COINS_BY_VALUE = [['pp', 1000], ['ep', 50], ['sp', 10], ['cp', 1]];
+
+/**
+ * The purse after gaining or losing `deltaGp` whole gold pieces, keeping its
+ * coins. A gain is added to gp only. A loss is taken from gp first; what gp
+ * cannot cover is taken from the other coins in order of value (pp, ep, sp,
+ * cp), spending whole coins and giving any change back in gp. Never below
+ * zero: a loss larger than the purse empties it. Input not mutated.
+ */
+export function adjustPurse(currency, deltaGp) {
+  const c = currency ?? {};
+  const out = { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 };
+  for (const k of Object.keys(out)) out[k] = Math.max(0, Math.round(Number(c[k]) || 0));
+  const delta = Math.round(Number(deltaGp) || 0);
+  if (delta >= 0) {
+    out.gp += delta;
+    return out;
+  }
+  let needCp = -delta * 100;
+  const fromGp = Math.min(out.gp, -delta);
+  out.gp -= fromGp;
+  needCp -= fromGp * 100;
+  for (const [coin, value] of COINS_BY_VALUE) {
+    if (needCp <= 0) break;
+    const n = Math.min(out[coin], Math.ceil(needCp / value));
+    out[coin] -= n;
+    needCp -= n * value;
+  }
+  // A coin spent past the amount owed leaves change: give it back in gp.
+  if (needCp < 0) out.gp += Math.round(-needCp / 100);
+  return out;
+}
+
 export function extractSnapshot(actor) {
   const items = actor?.items ?? [];
   const classes = items.filter(i => i.type === 'class');
