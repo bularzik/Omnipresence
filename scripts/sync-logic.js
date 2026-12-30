@@ -873,6 +873,24 @@ export function splitFolderFlagsForImport(localizedFlags, omnipresenceScope) {
 }
 
 /**
+ * Folders of one root's tree whose other-module flags are still deferred
+ * (created without them, not yet applied). A local->pack push of the tree
+ * while any exists would write those folders to the pack without the flags
+ * (local wins on a marked pack folder) and every world would then lose them,
+ * so the caller must not push while this is non-empty. Looks at both trees:
+ * the id is the omnipresence folder id. Returns the ids in a stable order.
+ * @param {Array<{id: string}>} packNodes
+ * @param {Array<{id: string}>} localNodes
+ * @param {Set<string>|undefined} pendingIds omnipresence ids with deferred flags
+ * @returns {string[]}
+ */
+export function deferredFoldersInTree(packNodes, localNodes, pendingIds) {
+  if (!pendingIds?.size) return [];
+  const inTree = new Set([...(packNodes ?? []), ...(localNodes ?? [])].map(n => n.id));
+  return [...pendingIds].filter(id => inTree.has(id)).sort();
+}
+
+/**
  * Run `task` after every earlier task queued under `key`, so work on one
  * document (a push that checks for a shared copy and then creates it) never
  * overlaps itself. `chains` is the caller's key → tail-promise map. A failed

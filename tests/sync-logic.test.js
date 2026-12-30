@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest, isPickerResult, splitFolderFlagsForImport, runChained } from '../scripts/sync-logic.js';
+import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest, isPickerResult, splitFolderFlagsForImport, runChained, deferredFoldersInTree } from '../scripts/sync-logic.js';
 
 const T0 = '2026-06-14T10:00:00.000Z';
 const T1 = '2026-06-14T11:00:00.000Z';
@@ -1155,6 +1155,33 @@ test('splitFolderFlagsForImport: does not mutate or alias its input', () => {
   const { deferred } = splitFolderFlagsForImport(flags, { id: 'R' });
   deferred.m.a.b = 2;
   assert.equal(flags.m.a.b, 1);
+});
+
+// --- never push a folder whose flags are still deferred ---------------------
+
+test('deferred subfolder: a local->pack diff against a marked pack folder would strip the other module flags', () => {
+  const base = { id: 'S', parentId: 'R', name: 'Sub', color: null, sorting: 'a', sort: 0 };
+  const root = { id: 'R', parentId: null, name: 'Camp', color: null, sorting: 'a', sort: 0, flags: {} };
+  // Just created locally with only the omnipresence scope: portable flags are {}.
+  const local = [root, { ...base, flags: {} }];
+  // The marked pack copy still carries the other module's flags.
+  const pack = [root, { ...base, flags: { [CC]: { campaign: { id: 'c' } } } }];
+  const push = diffFolderTree(local, pack).toUpdate;
+  assert.deepEqual(push.map(n => n.id), ['S']);
+  assert.deepEqual(push[0].flags, {}, 'premise: the unguarded push rewrites the pack folder flagless');
+  // The guard names the folder, so the caller never reaches the diff.
+  assert.deepEqual(deferredFoldersInTree(pack, local, new Set(['S'])), ['S']);
+  // Once the deferred flags are applied locally the diff is empty and nothing is blocked.
+  const applied = [root, { ...base, flags: mergeFolderFlags(pack[1].flags, {}) }];
+  assert.deepEqual(diffFolderTree(applied, pack).toUpdate, []);
+  assert.deepEqual(deferredFoldersInTree(pack, applied, new Set()), []);
+});
+test('deferredFoldersInTree: only pending ids that belong to this tree block it', () => {
+  const n = id => ({ id, parentId: null, name: id, flags: {} });
+  assert.deepEqual(deferredFoldersInTree([n('R'), n('A')], [n('R')], new Set(['X', 'A'])), ['A']);
+  assert.deepEqual(deferredFoldersInTree([n('R')], [n('R'), n('B')], new Set(['B'])), ['B']);
+  assert.deepEqual(deferredFoldersInTree([n('R')], [n('R')], new Set(['X'])), []);
+  assert.deepEqual(deferredFoldersInTree([n('R')], [n('R')], undefined), []);
 });
 
 // --- per-id push chains (op-5cc) --------------------------------------------
