@@ -7,6 +7,7 @@
     {{#each duplicates}}
     <li data-omni-id="{{this.omniId}}"><code>{{this.omniId}}</code>
       {{#if this.linkedPair}}<div class="notes omnipresence-linked-pair">{{localize "OMNIPRESENCE.dashboard.linkedPair"}}</div>{{/if}}
+      {{#if this.needsGm}}<div class="notes omnipresence-needs-gm">{{localize "OMNIPRESENCE.dashboard.needsGm"}}</div>{{/if}}
       <ul>
         {{#each this.docs}}
         <li data-doc-id="{{this.id}}">{{this.name}} ({{this.type}}){{#if this.keepable}} <a data-action="keepDuplicate" data-omni-id="{{this.omniId}}" data-doc-type="{{this.type}}" data-doc-id="{{this.id}}" title="{{localize "OMNIPRESENCE.dashboard.keepThisHint"}}"><i class="fas fa-thumbtack"></i> {{localize "OMNIPRESENCE.dashboard.keepThis"}}</a>{{/if}}

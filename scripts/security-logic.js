@@ -185,11 +185,14 @@ export function snapshotForUnknownBuild(carriers) {
  * @param {(type: string, id: string) => boolean} p.exists
  * @param {(type: string, id: string, omniId: string) => boolean} p.carriesId the live document still has the id
  * @param {(omniId: string) => boolean} p.isReferenced
- * @returns {{bind: Object<string, {type: string, id: string}>, dropped: string[]}}
+ * @returns {{bind: Object<string, {type: string, id: string}>, mark: string[], release: string[]}}
+ *   mark: dropped while the id is still unbound: it needs a GM decision (needsGmRecord);
+ *   release: dropped because the id is already bound: nothing more to do
  */
 export function recoverSnapshotPlan({ snapshot, carriers, bindings, exists, carriesId, isReferenced }) {
   const bind = {};
-  const dropped = [];
+  const mark = [];
+  const release = [];
   for (const entry of snapshot ?? []) {
     if (!entry?.omniId) continue;
     const { omniId, type, id } = entry;
@@ -205,9 +208,21 @@ export function recoverSnapshotPlan({ snapshot, carriers, bindings, exists, carr
       ok = false;
     }
     if (ok) bind[omniId] = { type, id };
-    else dropped.push(omniId);
+    else if ((bindings ?? {})[omniId]) release.push(omniId);
+    else mark.push(omniId);
   }
-  return { bind, dropped };
+  return { bind, mark, release };
+}
+
+/**
+ * The duplicates row for an id whose first-build snapshot entry recovery
+ * refused while the id is still unbound: its carriers plus a NeedsGM marker,
+ * which resolveDuplicateBindings never auto-binds. null when no document
+ * carries the id any more (nothing left to decide).
+ */
+export function needsGmRecord(omniId, carriers) {
+  const docs = (carriers ?? []).filter(c => c.omniId === omniId).map(({ type, id }) => ({ type, id }));
+  return docs.length ? [...docs, { type: 'NeedsGM', id: omniId }] : null;
 }
 
 const BINDABLE_TYPES = ['Actor', 'JournalEntry', 'Folder'];
@@ -289,12 +304,15 @@ export function pushRefusalRecord({ omniId, bound, copyExists, doc, others, forb
  * @param {Array<{type: string, id: string}>} docs
  * @returns {Array<{type: string, id: string}>}
  */
+const DUPLICATE_MARKERS = ['SharedCopy', 'NeedsGM'];
+const isMarker = d => DUPLICATE_MARKERS.includes(d.type);
+
 export function mergeDuplicateRecord(existing, docs) {
   const out = [];
   const seen = new Set();
   const all = [...(existing ?? []), ...docs];
   // The marker goes last, after every document, wherever it came from.
-  for (const d of [...all.filter(d => d.type !== 'SharedCopy'), ...all.filter(d => d.type === 'SharedCopy')]) {
+  for (const d of [...all.filter(d => !isMarker(d)), ...all.filter(isMarker)]) {
     const key = `${d.type}.${d.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -318,17 +336,24 @@ export function mergeDuplicateRecord(existing, docs) {
  *   no carrier at all is dropped.
  * @param {Object<string, Array<{type: string, id: string}>>} duplicates
  * @param {Array<{omniId: string, type: string, id: string, enrolled: boolean}>} carriers
+ * @param {*} [isForbidden]
+ * @param {*} [hasCopy]
+ * @param {{guardCopy?: boolean}} [options]
  * @returns {{bind: Object<string, {type: string, id: string}>, remaining: Object<string, Array<{type: string, id: string}>>}}
  */
-export function resolveDuplicateBindings(duplicates, carriers, isForbidden = () => false, hasCopy = () => false) {
+export function resolveDuplicateBindings(duplicates, carriers, isForbidden = () => false, hasCopy = () => false, { guardCopy = false } = {}) {
   const bind = {};
   const remaining = {};
   const rows = list => list.map(c => ({ type: c.type, id: c.id }));
   for (const omniId of Object.keys(duplicates ?? {})) {
     const live = carriers.filter(c => c.omniId === omniId);
     const enrolled = live.filter(c => c.enrolled);
-    if ((duplicates[omniId] ?? []).some(d => d.type === 'SharedCopy')) {
-      if (enrolled.length) remaining[omniId] = [...rows(enrolled), { type: 'SharedCopy', id: omniId }];
+    // A marker (SharedCopy: a copy exists and its owner is unknowable here;
+    // NeedsGM: a first-build snapshot entry that recovery refused) means only
+    // the GM may bind the id. Kept while an enrolled carrier is left.
+    const markers = (duplicates[omniId] ?? []).filter(isMarker).map(d => ({ type: d.type, id: omniId }));
+    if (markers.length) {
+      if (enrolled.length) remaining[omniId] = [...rows(enrolled), ...markers];
       continue;
     }
     if (live.length === 0) continue;
@@ -340,7 +365,11 @@ export function resolveDuplicateBindings(duplicates, carriers, isForbidden = () 
       remaining[omniId] = hasCopy(omniId) ? [...shown, { type: 'SharedCopy', id: omniId }] : shown;
       continue;
     }
-    if (enrolled.length === 1) bind[omniId] = { type: enrolled[0].type, id: enrolled[0].id };
+    // `guardCopy` (the login that recovered a first-build snapshot): uniqueness
+    // alone never binds an id whose shared copy exists or could not be checked.
+    if (enrolled.length === 1 && guardCopy && hasCopy(omniId)) {
+      remaining[omniId] = [...rows(enrolled), { type: 'SharedCopy', id: omniId }];
+    } else if (enrolled.length === 1) bind[omniId] = { type: enrolled[0].type, id: enrolled[0].id };
     else remaining[omniId] = rows(enrolled.length ? enrolled : live);
   }
   return { bind, remaining };

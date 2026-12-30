@@ -4,7 +4,7 @@ import { SyncEngine } from './sync-engine.js';
 import { JournalSync } from './journal-sync.js';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, pullAllowed, mergeDuplicateRecord, pushRefusalRecord,
-  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingDroppedOnDelete, snapshotForUnknownBuild, recoverSnapshotPlan
+  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingDroppedOnDelete, snapshotForUnknownBuild, recoverSnapshotPlan, needsGmRecord
 } from './security-logic.js';
 
 // The sync flags a detached document loses: without its omni id it is an
@@ -449,6 +449,8 @@ export class Bindings {
   }
 
   static _recovering = null;
+  // Set when this login recovered a first-build snapshot: resolveDuplicates then re-checks shared copies for every id it would bind.
+  static _recoveredThisLogin = false;
 
   /**
    * Active GM, once the bind guard can answer (at login, and again whenever the
@@ -463,19 +465,33 @@ export class Bindings {
     const snapshot = game.settings.get('omnipresence', this.SNAPSHOT) ?? [];
     if (!snapshot.length || !game.settings.get('omnipresence', this.BUILT) || this._guardUnknown()) return Promise.resolve();
     this._recovering = (async () => {
-      const { bind, dropped } = recoverSnapshotPlan({
-        snapshot, carriers: this._carriers(), bindings: this.getAll(),
+      const carriers = this._carriers();
+      const { bind, mark, release } = recoverSnapshotPlan({
+        snapshot, carriers, bindings: this.getAll(),
         exists: (type, id) => !!this._lookup(type, id),
         carriesId: (type, id, omniId) => this._lookup(type, id)?.getFlag('omnipresence', 'id') === omniId,
         isReferenced: omniId => this._forbidsAutoBind(omniId)
       });
+      this._recoveredThisLogin = true;
       await this._write(bind);
+      // An id whose entry was refused while it is still unbound needs a GM
+      // decision: its row carries a NeedsGM marker that resolveDuplicates never
+      // auto-binds. Written BEFORE the snapshot is cleared, in the same write as
+      // the settled rows, so a crash in between cannot lose it.
       const recorded = { ...(game.settings.get('omnipresence', this.DUPLICATES) ?? {}) };
-      const settled = Object.keys(bind).filter(id => id in recorded);
-      for (const id of settled) delete recorded[id];
-      if (settled.length) await game.settings.set('omnipresence', this.DUPLICATES, recorded);
+      let changed = false;
+      for (const id of Object.keys(bind)) {
+        if (id in recorded) { delete recorded[id]; changed = true; }
+      }
+      for (const id of mark) {
+        const rows = needsGmRecord(id, carriers);
+        if (!rows) continue;
+        recorded[id] = mergeDuplicateRecord(recorded[id], rows);
+        changed = true;
+      }
+      if (changed) await game.settings.set('omnipresence', this.DUPLICATES, recorded);
       await game.settings.set('omnipresence', this.SNAPSHOT, []);
-      console.info(`Omnipresence | bound ${Object.keys(bind).length} carrier(s) skipped by the first build; ${dropped.length} left to the duplicates list.`);
+      console.info(`Omnipresence | bound ${Object.keys(bind).length} carrier(s) skipped by the first build; ${mark.length} need a GM decision, ${release.length} were settled meanwhile.`);
     })().catch(err => console.error('Omnipresence | recovering the first-build snapshot failed', err))
       .finally(() => { this._recovering = null; });
     return this._recovering;
@@ -650,14 +666,21 @@ export class Bindings {
     const recorded = game.settings.get('omnipresence', this.DUPLICATES) ?? {};
     if (!Object.keys(recorded).length) return;
     // A referenced id is never bound here; the scan only decides the SharedCopy marker on its row.
+    // On the login that recovered a first-build snapshot the scan covers every
+    // candidate: an id with a shared copy is never bound by uniqueness, and a
+    // failed scan fails closed (nothing is auto-bound at that login).
+    const recovering = this._recoveredThisLogin;
     let withCopy = null;
-    if (Object.keys(recorded).some(id => this._forbidsAutoBind(id))) {
+    let scanFailed = false;
+    if (recovering || Object.keys(recorded).some(id => this._forbidsAutoBind(id))) {
       try { withCopy = await this._sharedCopyIds(); } catch (err) {
+        scanFailed = true;
         console.error('Omnipresence | shared-copy scan failed; referenced rows show no shared-copy marker', err);
       }
     }
+    const hasCopy = id => (recovering && scanFailed) || !!withCopy?.has(id);
     const { bind, remaining } = resolveDuplicateBindings(
-      recorded, this._carriers(), id => this._forbidsAutoBind(id), id => !!withCopy?.has(id)
+      recorded, this._carriers(), id => this._forbidsAutoBind(id), hasCopy, { guardCopy: recovering }
     );
     await this._write(bind);
     await game.settings.set('omnipresence', this.DUPLICATES, remaining);
@@ -677,16 +700,17 @@ export class Bindings {
     const i18n = k => game.i18n.localize(`OMNIPRESENCE.dashboard.${k}`);
     const when = v => (v ? new Date(v).toLocaleString() : i18n('never'));
     return Object.entries(recorded).map(([omniId, docs]) => {
-      const local = docs.filter(d => d.type !== 'SharedCopy').map(d => ({ ...d, doc: this._lookup(d.type, d.id) }));
+      const local = docs.filter(d => d.type !== 'SharedCopy' && d.type !== 'NeedsGM').map(d => ({ ...d, doc: this._lookup(d.type, d.id) }));
       const hints = duplicateHints(local.map(({ doc }) => ({
         uuid: doc?.uuid ?? null, name: doc?.name ?? null, duplicateSource: doc?._stats?.duplicateSource ?? null
       })));
       return {
         omniId,
         sharedCopy: docs.some(d => d.type === 'SharedCopy'),
+        needsGm: docs.some(d => d.type === 'NeedsGM'),
         // The id belongs to a linked cross-system pair: handing it to the wrong document breaks the link.
         linkedPair: this._forbidsAutoBind(omniId),
-        docs: docs.map(({ type, id }) => {
+        docs: docs.filter(d => d.type !== 'NeedsGM').map(({ type, id }) => {
           if (type === 'SharedCopy') return { type: i18n('sharedCopy'), name: i18n('sharedCopyName') };
           const i = local.findIndex(l => l.type === type && l.id === id);
           const doc = local[i].doc;

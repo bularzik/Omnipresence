@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, boundOmniToLocal, validateFolderRemoval,
   judgePendingRemoveClaim, pullAllowed, mergeDuplicateRecord, pushRefusalRecord, markUpgradeDuplicates,
-  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete, snapshotForUnknownBuild, recoverSnapshotPlan
+  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete, snapshotForUnknownBuild, recoverSnapshotPlan, needsGmRecord
 } from '../scripts/security-logic.js';
 
 // --- Login pull rule (cross-world first-push race) --------------------------
@@ -448,19 +448,60 @@ const recoverCtx = (over = {}) => ({
 });
 
 test('recoverSnapshotPlan: an entry whose document still exists, still carries the id and is its only carrier is bound', () => {
-  assert.deepEqual(recoverSnapshotPlan(recoverCtx()), { bind: { a: { type: 'Actor', id: 'a1' } }, dropped: [] });
+  assert.deepEqual(recoverSnapshotPlan(recoverCtx()), { bind: { a: { type: 'Actor', id: 'a1' } }, mark: [], release: [] });
 });
 
-test('recoverSnapshotPlan: every failed condition drops the entry and binds nothing', () => {
-  const dropped = ctx => { const out = recoverSnapshotPlan(recoverCtx(ctx)); return { bind: out.bind, dropped: out.dropped }; };
-  const none = { bind: {}, dropped: ['a'] };
-  assert.deepEqual(dropped({ exists: () => false }), none);                       // the document is gone
-  assert.deepEqual(dropped({ carriesId: () => false }), none);                    // it no longer carries the id
-  assert.deepEqual(dropped({ carriers: [{ omniId: 'a', type: 'Actor', id: 'a1' }, { omniId: 'a', type: 'Actor', id: 'late' }] }), none); // a second document started carrying it
-  assert.deepEqual(dropped({ carriers: [{ omniId: 'a', type: 'Actor', id: 'other' }] }), none);   // the only carrier is now another document
-  assert.deepEqual(dropped({ isReferenced: id => id === 'a' }), none);            // pair-referenced: stays listed
-  assert.deepEqual(dropped({ bindings: { a: { type: 'Actor', id: 'other' } } }), none);           // bound to something else meanwhile
-  assert.deepEqual(dropped({ bindings: { a: { type: 'Actor', id: 'a1' } } }), none);             // already bound: nothing to do
+test('recoverSnapshotPlan: an entry dropped while its id is still unbound needs a GM decision (marked); one already bound is just released', () => {
+  const out = ctx => { const r = recoverSnapshotPlan(recoverCtx(ctx)); return r; };
+  const marked = { bind: {}, mark: ['a'], release: [] };
+  assert.deepEqual(out({ exists: () => false }), marked);                       // the document is gone
+  assert.deepEqual(out({ carriesId: () => false }), marked);                    // it no longer carries the id
+  assert.deepEqual(out({ carriers: [{ omniId: 'a', type: 'Actor', id: 'a1' }, { omniId: 'a', type: 'Actor', id: 'late' }] }), marked); // a second document started carrying it
+  assert.deepEqual(out({ carriers: [{ omniId: 'a', type: 'Actor', id: 'other' }] }), marked);   // replaced by a different document
+  assert.deepEqual(out({ isReferenced: id => id === 'a' }), marked);            // pair-referenced
+  // Something is bound to the id meanwhile (the GM used "Keep this one"): nothing to decide, no marker.
+  const released = { bind: {}, mark: [], release: ['a'] };
+  assert.deepEqual(out({ bindings: { a: { type: 'Actor', id: 'other' } } }), released);
+  assert.deepEqual(out({ bindings: { a: { type: 'Actor', id: 'a1' } } }), released);
+});
+
+test('needsGmRecord: the carriers plus a NeedsGM marker, or nothing when no document carries the id', () => {
+  const carriers = [{ omniId: 'a', type: 'Actor', id: 'x' }, { omniId: 'a', type: 'JournalEntry', id: 'j' }, { omniId: 'b', type: 'Actor', id: 'y' }];
+  assert.deepEqual(needsGmRecord('a', carriers), [{ type: 'Actor', id: 'x' }, { type: 'JournalEntry', id: 'j' }, { type: 'NeedsGM', id: 'a' }]);
+  assert.equal(needsGmRecord('zz', carriers), null);
+  assert.equal(needsGmRecord('a', undefined), null);
+});
+
+test('resolveDuplicateBindings: a NeedsGM id is never bound, with one carrier or several', () => {
+  const dups = { one: [{ type: 'Actor', id: 'a1' }, { type: 'NeedsGM', id: 'one' }], many: [{ type: 'Actor', id: 'b1' }, { type: 'Actor', id: 'b2' }, { type: 'NeedsGM', id: 'many' }] };
+  const carriers = [
+    { omniId: 'one', type: 'Actor', id: 'a1', enrolled: true },
+    { omniId: 'many', type: 'Actor', id: 'b1', enrolled: true }, { omniId: 'many', type: 'Actor', id: 'b2', enrolled: true }
+  ];
+  const out = resolveDuplicateBindings(dups, carriers);
+  assert.deepEqual(out.bind, {});
+  assert.deepEqual(out.remaining.one, [{ type: 'Actor', id: 'a1' }, { type: 'NeedsGM', id: 'one' }]);
+  assert.equal(out.remaining.many.at(-1).type, 'NeedsGM');
+  // No enrolled carrier left: the row goes away, as for SharedCopy.
+  const gone = resolveDuplicateBindings(dups, carriers.map(c => ({ ...c, enrolled: false })));
+  assert.deepEqual(gone.remaining, {});
+});
+
+test('mergeDuplicateRecord keeps both markers after the documents', () => {
+  const out = mergeDuplicateRecord([{ type: 'NeedsGM', id: 'x' }, { type: 'Actor', id: 'a' }], [{ type: 'SharedCopy', id: 'x' }, { type: 'Actor', id: 'b' }]);
+  assert.deepEqual(out.map(d => d.type), ['Actor', 'Actor', 'NeedsGM', 'SharedCopy']);
+});
+
+test('resolveDuplicateBindings (recovery login): an id with a shared copy, or an unknown scan, is not bound by uniqueness', () => {
+  const dups = { u: [{ type: 'Actor', id: 'a1' }] };
+  const carriers = [{ omniId: 'u', type: 'Actor', id: 'a1', enrolled: true }];
+  const strict = (hasCopy) => resolveDuplicateBindings(dups, carriers, () => false, hasCopy, { guardCopy: true });
+  assert.deepEqual(strict(() => false).bind, { u: { type: 'Actor', id: 'a1' } });          // no shared copy: the normal rule
+  const withCopy = strict(() => true);
+  assert.deepEqual(withCopy.bind, {});
+  assert.deepEqual(withCopy.remaining.u, [{ type: 'Actor', id: 'a1' }, { type: 'SharedCopy', id: 'u' }]);
+  // An ordinary login is unchanged.
+  assert.deepEqual(resolveDuplicateBindings(dups, carriers, () => false, () => true).bind, { u: { type: 'Actor', id: 'a1' } });
 });
 
 test('recoverSnapshotPlan: a document that was not in the snapshot is never bound; malformed entries are dropped', () => {
@@ -471,6 +512,6 @@ test('recoverSnapshotPlan: a document that was not in the snapshot is never boun
   const out = recoverSnapshotPlan(ctx);
   assert.deepEqual(Object.keys(out.bind), ['a']);
   assert.equal('late' in out.bind, false);
-  assert.deepEqual(recoverSnapshotPlan({ ...recoverCtx(), snapshot: [] }), { bind: {}, dropped: [] });
-  assert.deepEqual(recoverSnapshotPlan({ ...recoverCtx(), snapshot: undefined }), { bind: {}, dropped: [] });
+  assert.deepEqual(recoverSnapshotPlan({ ...recoverCtx(), snapshot: [] }), { bind: {}, mark: [], release: [] });
+  assert.deepEqual(recoverSnapshotPlan({ ...recoverCtx(), snapshot: undefined }), { bind: {}, mark: [], release: [] });
 });
