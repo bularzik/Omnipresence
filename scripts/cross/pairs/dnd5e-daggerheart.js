@@ -69,6 +69,15 @@ export default {
       : clamp(2 * l - 1, 1, 20);
   },
 
+  /**
+   * Source levels worth one destination level, per direction. Two dnd5e
+   * levels are one Daggerheart level; one Daggerheart level is two dnd5e
+   * levels. Used by the "per level gained" suggestion rule.
+   */
+  levelRatio(from) {
+    return from === 'dnd5e' ? 2 : 0.5;
+  },
+
   convertScores(scores, from) {
     const s = scores ?? {};
     if (from === 'dnd5e') {

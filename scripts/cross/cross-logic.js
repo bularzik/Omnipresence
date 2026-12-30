@@ -83,6 +83,11 @@ export function owedLevels(record, side, currentLevel) {
 
 // ---------------------------------------------------------------- crossing rows
 
+/** The level suggestion rule in effect: 'perLevel', or 'target' for anything else. */
+function levelRuleOf(rule) {
+  return rule === 'perLevel' ? 'perLevel' : 'target';
+}
+
 const otherSide = side => (side === 'home' ? 'away' : 'home');
 const qtyOf = item => (item?.quantity ?? 1);
 const byId = (list, id) => (list ?? []).find(i => i.id === id) ?? null;
@@ -101,7 +106,7 @@ function entryFor(itemMap, side, id) {
  * advanced and no rows are left over. Rows the GM left unticked at an earlier
  * crossing are kept even when the source has not published again.
  */
-export function buildCrossingRows({ record, from, destSnapshot, rules }) {
+export function buildCrossingRows({ record, from, destSnapshot, rules, rule = 'target' }) {
   const stale = { rows: [], stale: true };
   const to = otherSide(from);
   const source = record?.sides?.[from]?.snapshot;
@@ -115,13 +120,24 @@ export function buildCrossingRows({ record, from, destSnapshot, rules }) {
 
   // ---- level
   const credited = record.sides[from].creditedLevel ?? 0;
-  if (source.level - credited > 0) {
-    const levels = Math.max(0, rules.convertLevel(source.level, record.sides[from].system) - (record.sides[to].creditedLevel ?? 0));
+  const gain = source.level - credited;
+  if (gain > 0) {
+    const ratio = rules.levelRatio?.(record.sides[from].system) ?? 1;
+    let levels;
+    let carry = 0;
+    if (levelRuleOf(rule) === 'perLevel') {
+      // Whole destination levels only; the source levels not used carry over.
+      levels = Math.floor(gain / ratio);
+      carry = Math.max(0, gain - levels * ratio);
+    } else {
+      levels = Math.max(0, rules.convertLevel(source.level, record.sides[from].system) - (record.sides[to].creditedLevel ?? 0));
+    }
     rows.push({
       id: 'level', group: 'progression', kind: 'level',
-      label: String(source.level), detail: `${credited} → ${source.level}`,
+      label: String(source.level),
+      detail: `${credited} → ${source.level}${carry > 0 ? ` (${carry} carried over)` : ''}`,
       ticked: true, bothSides: false, suggested: levels, sourceItemId: null, destItemId: null,
-      creditedLevel: credited, sourceLevel: source.level,
+      creditedLevel: credited, sourceLevel: source.level, ratio, carry,
       // Both sides gained: the destination's own gain since the baseline, shown beside the source's.
       destGain: Math.max(0, (destSnapshot?.level ?? 0) - (bTo?.level ?? 0))
     });
@@ -212,7 +228,7 @@ export function buildCrossingRows({ record, from, destSnapshot, rules }) {
  * destination really changed (destSnapshotBefore to destSnapshotAfter), so destination changes this crossing did not touch stay visible
  * to a crossing in the other direction.
  */
-export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotBefore, destSnapshotAfter, complete, now }) {
+export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotBefore, destSnapshotAfter, complete, now, rule = 'target' }) {
   const r = clone(record);
   const to = otherSide(from);
   const source = r.sides[from].snapshot;
@@ -235,11 +251,19 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
     if (!handled) continue;
 
     switch (row.kind) {
-      case 'level':
+      case 'level': {
         bFrom.level = source.level;
-        if (a) r.sides[to].creditedLevel = (r.sides[to].creditedLevel ?? 0) + (Number(a.value) || 0);
-        r.sides[from].creditedLevel = source.level;
+        const gain = row.sourceLevel - row.creditedLevel;
+        let used = gain;   // dismissed, or the target rule: every gained level is counted
+        if (a) {
+          const granted = Number(a.value) || 0;
+          r.sides[to].creditedLevel = (r.sides[to].creditedLevel ?? 0) + granted;
+          // Per level gained: only the source levels the number granted stands for.
+          if (levelRuleOf(rule) === 'perLevel') used = Math.min(gain, Math.max(0, Math.ceil(granted * (row.ratio ?? 1))));
+        }
+        r.sides[from].creditedLevel = row.creditedLevel + used;
         break;
+      }
       case 'note': {
         const id = row.id.slice('note:'.length);
         const entry = (source.progression ?? []).find(p => p.id === id);

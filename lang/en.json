@@ -1,4 +1,8 @@
 {
+  "OMNIPRESENCE.settings.crossLevelRule.name": "Linked characters: level suggestion",
+  "OMNIPRESENCE.settings.crossLevelRule.hint": "How many levels a crossing suggests for the other character. Match the converted level keeps the pair aligned: the suggestion brings the destination up to the source's level converted to its own system. Per level gained rewards what was earned on that trip: each Daggerheart level is worth 2 dnd5e levels, and 2 dnd5e levels are worth 1 Daggerheart level, rounded down, with the odd level carried to the next crossing. You can still change the number on every row. This is set per world: it applies to crossings run in this world.",
+  "OMNIPRESENCE.settings.crossLevelRule.target": "Match the converted level",
+  "OMNIPRESENCE.settings.crossLevelRule.perLevel": "Per level gained",
   "OMNIPRESENCE.settings.dashboard.name": "Omnipresence Sync",
   "OMNIPRESENCE.settings.dashboard.label": "Manage Sync",
   "OMNIPRESENCE.settings.dashboard.hint": "View and manage which characters are synchronized across worlds.",
@@ -209,6 +213,7 @@
   "OMNIPRESENCE.cross.badge.storyThere": "Story is in {system}",
   "OMNIPRESENCE.cross.badge.owed": "{count} level-ups to take",
   "OMNIPRESENCE.cross.crossing.levelLine": "{from} gained {gain} ({was} → {now}).",
+  "OMNIPRESENCE.cross.crossing.levelCarry": "{carry} of those levels carry over to the next crossing.",
   "OMNIPRESENCE.cross.crossing.levelAlso": "{to} also gained {destGain} since the last crossing.",
   "OMNIPRESENCE.cross.crossing.sideHome": "Home",
   "OMNIPRESENCE.cross.crossing.sideAway": "Away",

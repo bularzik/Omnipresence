@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Omnipresence — Linked Characters" pack (restart the server once after
   updating), a "Swap for a real item" action on stand-in items, an unlink
   action and a sheet badge.
+- **Setting: how many levels a crossing suggests (linked characters).** A GM
+  setting, "Linked characters: level suggestion", chooses between *Match the
+  converted level* (the default, as before) and *Per level gained* (each
+  Daggerheart level is worth 2 dnd5e levels, 2 dnd5e levels are worth 1
+  Daggerheart level, rounded down, and a leftover dnd5e level carries over to
+  the next crossing). The number on each row can still be changed.
 
 ## [0.10.2] - 2026-11-29
 

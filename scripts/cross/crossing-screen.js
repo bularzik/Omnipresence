@@ -61,6 +61,9 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
         out.levelText = game.i18n.format('OMNIPRESENCE.cross.crossing.levelLine', {
           from: side(from), gain: row.sourceLevel - row.creditedLevel, was: row.creditedLevel, now: row.sourceLevel
         });
+        if (row.carry > 0) {
+          out.levelText += ' ' + game.i18n.format('OMNIPRESENCE.cross.crossing.levelCarry', { carry: row.carry, from: side(from) });
+        }
         if (row.destGain > 0) {
           out.levelAlso = game.i18n.format('OMNIPRESENCE.cross.crossing.levelAlso', { to: side(to), destGain: row.destGain });
         }

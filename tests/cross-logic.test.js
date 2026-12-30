@@ -729,3 +729,105 @@ test('pendingDeclineOutcome: only a record that is still pending may be removed'
   assert.equal(pendingDeclineOutcome({ status: 'linked' }), 'created');
   assert.equal(pendingDeclineOutcome({ status: 'pending' }), 'remove');
 });
+
+// ---------------------------------------------------------------- level rule (op-w0m)
+
+test('rule target is the default and matches the converted level', () => {
+  // Home dnd5e level 6, DH analogue 3 -> 4: the converted DH 4 is dnd5e 7, so +1.
+  const home6 = snap('dnd5e', 6);
+  const r = linked({ base: { home: home6, away: snap('daggerheart', 3) }, cur: { home: home6, away: snap('daggerheart', 4) }, credited: { home: 6, away: 3 } });
+  const dflt = rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: home6, rules }).rows, 'level');
+  const target = rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: home6, rules, rule: 'target' }).rows, 'level');
+  assert.equal(dflt.suggested, 1);
+  assert.equal(target.suggested, 1);
+});
+
+test('rule perLevel: a Daggerheart level gained is worth two dnd5e levels, whatever the converted level', () => {
+  const home6 = snap('dnd5e', 6);
+  const r = linked({ base: { home: home6, away: snap('daggerheart', 3) }, cur: { home: home6, away: snap('daggerheart', 4) }, credited: { home: 6, away: 3 } });
+  const lvl = rowOf(buildCrossingRows({ record: r, from: 'away', destSnapshot: home6, rules, rule: 'perLevel' }).rows, 'level');
+  assert.equal(lvl.suggested, 2);
+  assert.equal(lvl.carry, 0);
+});
+
+test('rule perLevel: dnd5e levels round down to whole Daggerheart levels and say what carries over', () => {
+  const away3 = snap('daggerheart', 3);
+  const build = level => {
+    const home = snap('dnd5e', level);
+    const r = linked({ base: { home: snap('dnd5e', 5), away: away3 }, cur: { home, away: away3 }, credited: { home: 5, away: 3 } });
+    return rowOf(buildCrossingRows({ record: r, from: 'home', destSnapshot: away3, rules, rule: 'perLevel' }).rows, 'level');
+  };
+  assert.deepEqual([6, 7, 8, 9].map(l => build(l).suggested), [0, 1, 1, 2]);
+  assert.deepEqual([6, 7, 8, 9].map(l => build(l).carry), [1, 0, 1, 0]);
+  assert.match(build(6).detail, /carr/i);
+  assert.doesNotMatch(build(7).detail, /carr/i);
+});
+
+function perLevelHome(level) {
+  const away3 = snap('daggerheart', 3);
+  return linked({
+    base: { home: snap('dnd5e', 5), away: away3 }, cur: { home: snap('dnd5e', level), away: away3 }, credited: { home: 5, away: 3 }
+  });
+}
+const applyLevel = (r, from, value, rule, dismissed = false) => {
+  const dest = snap(from === 'home' ? 'daggerheart' : 'dnd5e', 3);
+  const { rows } = buildCrossingRows({ record: r, from, destSnapshot: dest, rules, rule });
+  return applyCrossingToRecord({
+    record: r, from, rows, rule, applied: dismissed ? [] : [{ rowId: 'level', value }], dismissed: dismissed ? ['level'] : [],
+    destSnapshotAfter: dest, complete: false, now: T2
+  });
+};
+
+test('rule perLevel: only the levels used are counted and the odd one carries to the next crossing', () => {
+  // dnd5e 5 -> 8 is 3 levels; +1 Daggerheart level uses 2 of them.
+  const r = perLevelHome(8);
+  const next = applyLevel(r, 'home', 1, 'perLevel');
+  assert.equal(next.sides.away.creditedLevel, 4);
+  assert.equal(next.sides.home.creditedLevel, 7);
+  // The carried level is offered again: still a level row, worth +0 on its own...
+  const again = rowOf(buildCrossingRows({ record: next, from: 'home', destSnapshot: snap('daggerheart', 4), rules, rule: 'perLevel' }).rows, 'level');
+  assert.equal(again.suggested, 0);
+  assert.equal(again.carry, 1);
+  // ...and the next dnd5e level completes the pair.
+  const later = { ...next, sides: { ...next.sides, home: { ...next.sides.home, snapshot: snap('dnd5e', 9) } } };
+  const done = rowOf(buildCrossingRows({ record: later, from: 'home', destSnapshot: snap('daggerheart', 4), rules, rule: 'perLevel' }).rows, 'level');
+  assert.equal(done.suggested, 1);
+  assert.equal(done.carry, 0);
+  const finished = applyLevel(later, 'home', 1, 'perLevel');
+  assert.equal(finished.sides.home.creditedLevel, 9);
+  assert.equal(finished.sides.away.creditedLevel, 5);
+});
+
+test('rule perLevel: a GM-edited number counts granted x ratio source levels, capped at the gain', () => {
+  const r = perLevelHome(8);   // gain 3
+  assert.equal(applyLevel(r, 'home', 0, 'perLevel').sides.home.creditedLevel, 5);
+  assert.equal(applyLevel(r, 'home', 1, 'perLevel').sides.home.creditedLevel, 7);
+  assert.equal(applyLevel(r, 'home', 2, 'perLevel').sides.home.creditedLevel, 8);   // 4 would be used, only 3 gained
+  assert.equal(applyLevel(r, 'home', 5, 'perLevel').sides.home.creditedLevel, 8);
+  // Daggerheart source: granted 3 dnd5e levels is one and a half DH levels, rounded up to 2; gain 1 caps it.
+  const home6 = snap('dnd5e', 6);
+  const dh = linked({ base: { home: home6, away: snap('daggerheart', 3) }, cur: { home: home6, away: snap('daggerheart', 4) }, credited: { home: 6, away: 3 } });
+  assert.equal(applyLevel(dh, 'away', 1, 'perLevel').sides.away.creditedLevel, 4);
+});
+
+test('rule perLevel: dismissing counts every gained level', () => {
+  const next = applyLevel(perLevelHome(8), 'home', 0, 'perLevel', true);
+  assert.equal(next.sides.home.creditedLevel, 8);
+  assert.equal(next.sides.away.creditedLevel, 3);
+});
+
+test('rule target: applying counts every gained level whatever number the GM typed', () => {
+  const r = perLevelHome(8);
+  const next = applyLevel(r, 'home', 1, 'target');
+  assert.equal(next.sides.home.creditedLevel, 8);
+  assert.equal(next.sides.away.creditedLevel, 4);
+  assert.equal(applyCrossingToRecord({ record: r, from: 'home', rows: buildCrossingRows({ record: r, from: 'home', destSnapshot: snap('daggerheart', 3), rules }).rows, applied: [{ rowId: 'level', value: 1 }], dismissed: [], destSnapshotAfter: snap('daggerheart', 3), complete: false, now: T2 }).sides.home.creditedLevel, 8);
+});
+
+test('an unknown rule is the target rule', () => {
+  const r = perLevelHome(8);
+  const a = rowOf(buildCrossingRows({ record: r, from: 'home', destSnapshot: snap('daggerheart', 3), rules, rule: 'nonsense' }).rows, 'level');
+  const b = rowOf(buildCrossingRows({ record: r, from: 'home', destSnapshot: snap('daggerheart', 3), rules, rule: 'target' }).rows, 'level');
+  assert.equal(a.suggested, b.suggested);
+});
+

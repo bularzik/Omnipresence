@@ -16,6 +16,7 @@ const PUBLISH_DEBOUNCE_MS = 2000;
  */
 export class CrossEngine {
   static OVERRIDES_SETTING = 'crossPickOverrides';
+  static LEVEL_RULE_SETTING = 'crossLevelRule';
 
   /** omniId -> { pairId, side, status } for this world's actors, kept for synchronous menu conditions. */
   static linkIndex = new Map();
@@ -37,6 +38,28 @@ export class CrossEngine {
     game.settings.register('omnipresence', this.OVERRIDES_SETTING, {
       name: 'Cross-system pick overrides', scope: 'world', config: false, type: Object, default: {}
     });
+    // How many levels a crossing suggests. World scope, so only a GM can change it;
+    // shown only where the feature can run (the links pack is checked later, in available()).
+    if ((game.release?.generation ?? 0) >= 14 && isCrossSupported(game.system.id)) {
+      game.settings.register('omnipresence', this.LEVEL_RULE_SETTING, {
+        name: 'OMNIPRESENCE.settings.crossLevelRule.name',
+        hint: 'OMNIPRESENCE.settings.crossLevelRule.hint',
+        scope: 'world', config: true, type: String, default: 'target',
+        choices: {
+          target: 'OMNIPRESENCE.settings.crossLevelRule.target',
+          perLevel: 'OMNIPRESENCE.settings.crossLevelRule.perLevel'
+        }
+      });
+    }
+  }
+
+  /** The level suggestion rule this world's crossings use: 'target' (default) or 'perLevel'. */
+  static levelRule() {
+    try {
+      return game.settings.get('omnipresence', this.LEVEL_RULE_SETTING) === 'perLevel' ? 'perLevel' : 'target';
+    } catch {
+      return 'target';
+    }
   }
 
   /** The feature is a silent no-op unless the system is supported, the links pack exists and this is Foundry 14+. */
@@ -528,7 +551,7 @@ export class CrossEngine {
     if (await this._inSyncConflict(actor)) return { record, from, rows: [], stale: false, blocked: true };
     const rules = getPairRules(record.sides.home.system, record.sides.away.system);
     const destSnapshot = extractSnapshot(game.system.id, actor.toObject());
-    const { rows, stale } = buildCrossingRows({ record, from, destSnapshot, rules });
+    const { rows, stale } = buildCrossingRows({ record, from, destSnapshot, rules, rule: this.levelRule() });
     return { record, from, rows, stale, blocked: false };
   }
 
@@ -563,7 +586,8 @@ export class CrossEngine {
     const from = this._other(to);
     if (await this._inSyncConflict(actor)) throw new Error('Resolve the sync conflict first.');
     const rules = getPairRules(record.sides.home.system, record.sides.away.system);
-    const { rows } = buildCrossingRows({ record, from, destSnapshot: extractSnapshot(game.system.id, actor.toObject()), rules });
+    const rule = this.levelRule();
+    const { rows } = buildCrossingRows({ record, from, destSnapshot: extractSnapshot(game.system.id, actor.toObject()), rules, rule });
     const byId = new Map(rows.map(r => [r.id, r]));
     const applier = getApplier(game.system.id);
     const source = record.sides[from].snapshot;
@@ -637,7 +661,7 @@ export class CrossEngine {
       const latest = (await LinkStore.get(record.pairId)) ?? record;
       const next = applyCrossingToRecord({
         record: latest, from, rows, applied, dismissed: dismissIds, destSnapshotBefore, destSnapshotAfter,
-        complete: complete && !failure, now: new Date().toISOString()
+        complete: complete && !failure, now: new Date().toISOString(), rule
       });
       await LinkStore.save(next);
     });
