@@ -1,5 +1,7 @@
 // Pure extractor for dnd5e (6.1.2). No Foundry globals.
 const ARMOR_TYPES = new Set(['light', 'medium', 'heavy', 'shield']);
+/** Shown when an unidentified item has no player-facing name (plain text; this module is pure, no i18n). */
+const UNIDENTIFIED_NAME = 'Unidentified item';
 const ABILITIES = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 
 const round2 = n => Math.round(n * 100) / 100;
@@ -43,9 +45,12 @@ export function extractSnapshot(actor) {
   for (const i of items) {
     const kind = kindOf(i);
     if (!kind) continue;
+    // An unidentified item keeps its secret: only the player-facing name and
+    // description (dnd5e: system.identified / system.unidentified.*) leave this world.
+    const hidden = i.system?.identified === false;
     out.push({
-      id: i._id, name: i.name, img: i.img ?? null,
-      description: i.system?.description?.value ?? '',
+      id: i._id, name: hidden ? (i.system?.unidentified?.name || UNIDENTIFIED_NAME) : i.name, img: i.img ?? null,
+      description: hidden ? (i.system?.unidentified?.description ?? '') : (i.system?.description?.value ?? ''),
       quantity: i.system?.quantity ?? 1,
       kind
     });

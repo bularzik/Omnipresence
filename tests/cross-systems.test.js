@@ -128,3 +128,31 @@ test('unsupported system', () => {
   assert.equal(isCrossSupported('dnd5e'), true);
   assert.throws(() => extractSnapshot('pf2e', {}));
 });
+
+// Unidentified items must not leak their true identity into the shared pack or the other world.
+test('dnd5e: an unidentified item uses its player-facing name and description', () => {
+  const s = extractSnapshot('dnd5e', dnd5eActor({ items: [
+    item('weapon', 'Vorpal Sword', { identified: false, description: { value: '<p>Severs heads.</p>' }, unidentified: { name: 'Fine Sword', description: '<p>A fine blade.</p>' } })
+  ] }));
+  assert.equal(s.items[0].name, 'Fine Sword');
+  assert.equal(s.items[0].description, '<p>A fine blade.</p>');
+  const text = JSON.stringify(s.items.map(({ name, description }) => ({ name, description })));
+  assert.equal(text.includes('Vorpal'), false);
+  assert.equal(text.includes('Severs'), false);
+});
+
+test('dnd5e: an unidentified item with no player-facing text gets a generic name and empty description', () => {
+  const s = extractSnapshot('dnd5e', dnd5eActor({ items: [
+    item('consumable', 'Potion of Poison', { identified: false, description: { value: 'Deadly.' }, unidentified: { name: '', description: '' } }),
+    item('loot', 'Cursed Ring', { identified: false, description: { value: 'Cursed.' } })
+  ] }));
+  assert.deepEqual(s.items.map(i => [i.name, i.description]), [['Unidentified item', ''], ['Unidentified item', '']]);
+});
+
+test('dnd5e: an identified item (or one with no flag) is unchanged', () => {
+  const s = extractSnapshot('dnd5e', dnd5eActor({ items: [
+    item('weapon', 'Dagger', { identified: true, description: { value: 'A dagger.' }, unidentified: { name: 'Blade' } }),
+    item('weapon', 'Club', { description: { value: 'A club.' } })
+  ] }));
+  assert.deepEqual(s.items.map(i => [i.name, i.description]), [['Dagger', 'A dagger.'], ['Club', 'A club.']]);
+});
