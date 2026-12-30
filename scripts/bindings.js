@@ -180,34 +180,59 @@ export class Bindings {
     return run;
   }
 
+  /** Whether a debounced or running push still holds `doc` (it would read the binding after the delete). */
+  static _pushPending(doc) {
+    const engine = doc.documentName === 'Actor' ? SyncEngine : doc.documentName === 'JournalEntry' ? JournalSync : null;
+    if (!engine) return false;
+    const omniId = doc.getFlag?.('omnipresence', 'id');
+    return !!engine._timers?.has(doc.id) || (!!omniId && !!engine._pushChains?.has(omniId));
+  }
+
+  /** Whether another local Actor, JournalEntry or Folder (not `except`) carries `omniId`. */
+  static _carriedElsewhere(omniId, except = null) {
+    return this._carriers().some(c => c.omniId === omniId && !(except && c.type === except.type && c.id === except.id));
+  }
+
   /**
    * Active GM, delete hooks (also for the module's own internal deletes): drop
    * the binding that names exactly this deleted Actor, JournalEntry or Folder.
    * Found by the binding's own type and id, never by the document's flag,
-   * which its owner could have rewritten. A pair-referenced id keeps its
-   * binding (see staleBindingIds). Unenrolling never comes through here: the
-   * document still exists and still owns its id.
+   * which its owner could have rewritten.
+   *
+   * Call it only AFTER every handler of that delete has finished its
+   * authorization and pack work (success or failure): they read the binding.
+   * The binding stays (the login sweep removes it) when another document still
+   * carries the id, when a pair record references the id, and when a push of
+   * the deleted document is still pending or running. Unenrolling never comes
+   * through here: the document still exists and still owns its id.
    */
   static async dropBindingOf(doc) {
     if (!doc || doc.pack || !SyncRegistry.isPusher()) return;
+    if (this._pushPending(doc)) return;
+    const self = { type: doc.documentName, id: doc.id };
     const ids = Object.entries(this.getAll())
       .filter(([omniId, binding]) => bindingDroppedOnDelete({
-        binding, docType: doc.documentName, docId: doc.id, keep: this._forbidsAutoBind(omniId)
+        binding, docType: doc.documentName, docId: doc.id,
+        keep: this._forbidsAutoBind(omniId), otherCarrier: this._carriedElsewhere(omniId, self)
       }))
       .map(([omniId]) => omniId);
     await this.unbindMany(ids);
   }
 
   /**
-   * Active GM, at login: drop every binding whose document no longer exists in
-   * this world, in one write. A pair-referenced id, a binding of a type that
-   * cannot be checked, and a binding whose document exists (even without the
-   * id: _recordStaleBindings settles that) are left alone.
+   * Active GM, at login (after the pending folder deletes are materialized):
+   * drop every binding whose document no longer exists in this world, in one
+   * write. Kept: a pair-referenced id, an id another document still carries
+   * (_recordStaleBindings lists it for "Keep this one"), a binding of a type
+   * that cannot be checked, and a binding whose document exists (even without
+   * the id: that case is listed too).
    */
   static async sweepDeletedBindings() {
     if (!SyncRegistry.isPusher()) return 0;
+    const carried = new Set(this._carriers().map(c => c.omniId));
     const ids = staleBindingIds(
-      this.getAll(), (type, id) => !!this._lookup(type, id), omniId => this._forbidsAutoBind(omniId)
+      this.getAll(), (type, id) => !!this._lookup(type, id),
+      omniId => this._forbidsAutoBind(omniId), omniId => carried.has(omniId)
     );
     const removed = await this.unbindMany(ids);
     if (removed) console.info(`Omnipresence | removed ${removed} binding(s) of documents that no longer exist.`);
@@ -370,11 +395,6 @@ export class Bindings {
     }
     await this.sweepInheritedIds();
     await this.adoptAll();
-    try {
-      await this.sweepDeletedBindings();
-    } catch (err) {
-      console.error('Omnipresence | removing stale bindings failed', err);
-    }
   }
 
   /**
@@ -542,8 +562,8 @@ export class Bindings {
   }
 
   /**
-   * A binding whose bound document still exists but no longer carries the
-   * id, while other documents do: nobody can push the id, and the sweep
+   * A binding whose bound document is gone, or still exists but no longer
+   * carries the id, while other documents do: nobody can push the id, and the sweep
    * above must not pick a new owner. List it so "Keep this one" settles it.
    * Nothing is detached.
    */
@@ -554,9 +574,9 @@ export class Bindings {
       const doc = this._lookup(bound.type, bound.id);
       const others = carriers.filter(c => c.omniId === omniId && !(c.type === bound.type && c.id === bound.id));
       const boundCarriesId = doc?.getFlag('omnipresence', 'id') === omniId;
-      if (!doc || boundCarriesId || !others.length) continue;
+      if (boundCarriesId || !others.length) continue;
       withCopy ??= await this._sharedCopyIds();
-      const record = staleBindingRecord({ omniId, boundExists: true, boundCarriesId, others, copyExists: withCopy.has(omniId) });
+      const record = staleBindingRecord({ omniId, boundExists: !!doc, boundCarriesId, others, copyExists: withCopy.has(omniId) });
       if (record) await this._recordDuplicate(omniId, record);
     }
   }

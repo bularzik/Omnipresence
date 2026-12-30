@@ -149,9 +149,12 @@ export function duplicateHints(carriers) {
  * @returns {Array<{type: string, id: string}>|null} the record, or null for nothing
  */
 export function staleBindingRecord({ omniId, boundExists, boundCarriesId, others, copyExists }) {
-  if (!boundExists || boundCarriesId || !(others ?? []).length) return null;
+  if (boundCarriesId || !(others ?? []).length) return null;
   const docs = others.map(({ type, id }) => ({ type, id }));
-  return copyExists ? [...docs, { type: 'SharedCopy', id: omniId }] : docs;
+  // A binding whose document is gone (kept because others carry the id) is
+  // always SharedCopy-marked: resolveDuplicates must never bind the lone
+  // remaining carrier by itself; only the GM's "Keep this one" settles it.
+  return copyExists || !boundExists ? [...docs, { type: 'SharedCopy', id: omniId }] : docs;
 }
 
 /**
@@ -178,15 +181,16 @@ const BINDABLE_TYPES = ['Actor', 'JournalEntry', 'Folder'];
  * @param {Object<string, {type: string, id: string}>|null|undefined} bindings
  * @param {(type: string, id: string) => boolean} exists
  * @param {(omniId: string) => boolean} [keep]
+ * @param {(omniId: string) => boolean} [carried] another Actor/JournalEntry/Folder carries the id
  * @returns {string[]}
  */
-export function staleBindingIds(bindings, exists, keep = () => false) {
+export function staleBindingIds(bindings, exists, keep = () => false, carried = () => false) {
   const out = [];
   if (!bindings || typeof exists !== 'function') return out;
   for (const [omniId, b] of Object.entries(bindings)) {
     if (!b || !BINDABLE_TYPES.includes(b.type) || !b.id) continue;
     try {
-      if (keep(omniId)) continue;
+      if (keep(omniId) || carried(omniId)) continue;
       if (exists(b.type, b.id) === false) out.push(omniId);
     } catch {
       // cannot tell: keep it
@@ -201,8 +205,8 @@ export function staleBindingIds(bindings, exists, keep = () => false) {
  * id is not one `keep` protects (a pair-referenced id).
  * @param {{binding: {type: string, id: string}|null|undefined, docType: string, docId: string, keep?: boolean}} input
  */
-export function bindingDroppedOnDelete({ binding, docType, docId, keep = false }) {
-  if (!binding || keep || !BINDABLE_TYPES.includes(docType)) return false;
+export function bindingDroppedOnDelete({ binding, docType, docId, keep = false, otherCarrier = false }) {
+  if (!binding || keep || otherCarrier || !BINDABLE_TYPES.includes(docType)) return false;
   return binding.type === docType && binding.id === docId;
 }
 

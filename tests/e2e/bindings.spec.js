@@ -128,9 +128,19 @@ test('a stale binding is swept at GM login and a live one is kept', async () => 
     await live.update({ 'flags.omnipresence.id': 'omni-probe-live' }, { omnipresenceInternal: true });
     await Bindings.bind(live);
     await Bindings._write({ 'omni-probe-stale': { type: 'Actor', id: 'noSuchActor0001' } });
+    // A binding whose document is gone, but another document carries the id: kept.
+    const carrier = await Actor.create({ name: `${NAME} Carrier`, type: 'npc' });
+    await carrier.update({ 'flags.omnipresence.id': 'omni-probe-carried' }, { omnipresenceInternal: true });
+    await Bindings._write({ 'omni-probe-carried': { type: 'Actor', id: 'noSuchActor0002' } });
     const had = !!Bindings.get('omni-probe-stale');
-    await Bindings.init();
-    return { had, stale: Bindings.get('omni-probe-stale'), live: Bindings.isBoundTo(live) };
+    // The sweep runs at login after the folder materialize step; call it directly.
+    await Bindings.sweepDeletedBindings();
+    const out = {
+      had, stale: Bindings.get('omni-probe-stale'), live: Bindings.isBoundTo(live),
+      carried: !!Bindings.get('omni-probe-carried')
+    };
+    await Bindings.unbind('omni-probe-carried');
+    return out;
   }, NAME);
-  expect(out).toEqual({ had: true, stale: null, live: true });
+  expect(out).toEqual({ had: true, stale: null, live: true, carried: true });
 });

@@ -202,8 +202,17 @@ test('staleBindingRecord: bound document lost the id while others carry it → a
     [{ type: 'Actor', id: 'b' }]);
   // Nothing to record: the bound document still carries it, is gone, or nobody else carries it.
   assert.equal(staleBindingRecord({ omniId: 'X', boundExists: true, boundCarriesId: true, others, copyExists: true }), null);
-  assert.equal(staleBindingRecord({ omniId: 'X', boundExists: false, boundCarriesId: false, others, copyExists: true }), null);
   assert.equal(staleBindingRecord({ omniId: 'X', boundExists: true, boundCarriesId: false, others: [], copyExists: true }), null);
+  assert.equal(staleBindingRecord({ omniId: 'X', boundExists: true, boundCarriesId: false, others: [], copyExists: true }), null);
+});
+
+test('staleBindingRecord: a binding whose document is gone while others carry the id is listed, always SharedCopy-marked so it is never bound automatically', () => {
+  const others = [{ type: 'Actor', id: 'b' }];
+  for (const copyExists of [true, false]) {
+    assert.deepEqual(staleBindingRecord({ omniId: 'X', boundExists: false, boundCarriesId: false, others, copyExists }),
+      [{ type: 'Actor', id: 'b' }, { type: 'SharedCopy', id: 'X' }]);
+  }
+  assert.equal(staleBindingRecord({ omniId: 'X', boundExists: false, boundCarriesId: false, others: [], copyExists: true }), null);
 });
 
 test('pendingDeleteAllowed: refused while the id\'s bound local document still exists', () => {
@@ -419,4 +428,21 @@ test('bindingsBuildDecision: the build is deferred while a guard cannot tell, an
   assert.equal(bindingsBuildDecision({ built: true, guardUnknown: false }), 'skip');
   assert.equal(bindingsBuildDecision({ built: true, guardUnknown: true }), 'skip');
   assert.equal(bindingsBuildDecision({}), 'build');
+});
+
+test('binding removal (op-5li follow-up): gone + no other carrier is dropped; another carrier, a pair reference, or a present document keeps it', () => {
+  const bindings = { x: { type: 'Actor', id: 'a1' } };
+  const gone = () => false;
+  const present = () => true;
+  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => false), ['x']);        // gone, nobody else carries it
+  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => true), []);            // another document carries the id
+  assert.deepEqual(staleBindingIds(bindings, gone, () => true, () => false), []);            // pair-referenced
+  assert.deepEqual(staleBindingIds(bindings, present, () => false, () => false), []);        // document still there
+  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => { throw new Error('x'); }), []); // cannot tell: keep
+});
+
+test('bindingDroppedOnDelete: another carrier of the id keeps the binding', () => {
+  const b = { type: 'Actor', id: 'a1' };
+  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', otherCarrier: false }), true);
+  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', otherCarrier: true }), false);
 });
