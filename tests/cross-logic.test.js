@@ -720,3 +720,12 @@ test('mayPublishSide: publish unless a same-system pull or conflict is still owe
   assert.equal(mayPublishSide({ syncAction: 'conflict' }), false);
   assert.equal(mayPublishSide({ syncAction: 'unknown' }), false);  // could not be determined: closed
 });
+
+import { pendingDeclineOutcome } from '../scripts/cross/cross-logic.js';
+
+test('pendingDeclineOutcome: only a record that is still pending may be removed', () => {
+  assert.equal(pendingDeclineOutcome(null), 'gone');
+  assert.equal(pendingDeclineOutcome(undefined), 'gone');
+  assert.equal(pendingDeclineOutcome({ status: 'linked' }), 'created');
+  assert.equal(pendingDeclineOutcome({ status: 'pending' }), 'remove');
+});

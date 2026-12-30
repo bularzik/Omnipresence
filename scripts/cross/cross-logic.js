@@ -449,3 +449,14 @@ export function mayPublishSide({ syncAction }) {
   if (syncAction == null) return true;
   return syncAction === 'none' || syncAction === 'push';
 }
+
+/**
+ * What a confirmed Decline may do, judged from the record as re-read INSIDE
+ * the write queue: 'remove' only while it is still pending; 'created' when a
+ * queued createAway has linked it meanwhile (never delete a linked record);
+ * 'gone' when it no longer exists.
+ */
+export function pendingDeclineOutcome(record) {
+  if (!record) return 'gone';
+  return record.status === 'pending' ? 'remove' : 'created';
+}

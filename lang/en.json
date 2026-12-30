@@ -219,6 +219,7 @@
   "OMNIPRESENCE.cross.pending.decline": "Decline",
   "OMNIPRESENCE.cross.pending.later": "Later",
   "OMNIPRESENCE.cross.pending.none": "Nothing is waiting.",
+  "OMNIPRESENCE.cross.pending.alreadyCreated": "That character was created in the meantime, so it was not declined.",
   "OMNIPRESENCE.cross.pending.declineTitle": "Decline linked character",
   "OMNIPRESENCE.cross.pending.declineBody": "Remove the pending link for {name}? The character in the other world stays as it is, unlinked.",
   "OMNIPRESENCE.cross.pending.button": "Linked characters waiting",

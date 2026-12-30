@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, mayPublishSide, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -365,14 +365,21 @@ export class CrossEngine {
     new PendingScreen().render(true);
   }
 
-  /** GM-confirmed by the caller: drop a pending record. The home character stays as it is. */
+  /**
+   * GM-confirmed by the caller: drop a pending record. The home character stays as it is.
+   * The status is re-read inside the write queue, behind any createAway save
+   * already queued for the same record. Returns 'removed', 'created' (it was
+   * linked meanwhile, so nothing was deleted) or 'gone'.
+   */
   static async declinePending(pairId) {
     if (!game.user.isGM) throw new Error('Only a GM can decline a linked character.');
-    const record = await LinkStore.get(pairId);
-    if (!record || record.status !== 'pending') return false;
-    await this._enqueue(() => LinkStore.remove(pairId));
+    const outcome = await this._enqueue(async () => {
+      const decision = pendingDeclineOutcome(await LinkStore.get(pairId));
+      if (decision === 'remove') await LinkStore.remove(pairId);
+      return decision;
+    });
     await this.refreshIndex();
-    return true;
+    return outcome === 'remove' ? 'removed' : outcome;
   }
 
   /** The user whose name matches the home character's owner, if this world has one. */

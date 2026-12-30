@@ -47,7 +47,13 @@ export class PendingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
       rejectClose: false
     });
     if (!yes) return;
-    await CrossEngine.declinePending(pairId);
+    try {
+      const outcome = await CrossEngine.declinePending(pairId);
+      if (outcome === 'created') ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.pending.alreadyCreated'));
+    } catch (err) {
+      console.error('Omnipresence | could not decline a pending character', err);
+      ui.notifications.error(safeText(err.message));
+    }
     this.render();
   }
 
