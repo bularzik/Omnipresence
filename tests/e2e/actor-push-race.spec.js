@@ -8,11 +8,17 @@ const NAME = 'Omni Push Race Probe';
 let browser, gmContext, gmPage;
 
 // Unenroll before deleting, as the other specs do: sweepProbes deletes the
-// actor but would leave its registry entry and binding record behind.
+// actor but would leave its registry entry behind. unenroll does not touch the
+// binding record, so drop that explicitly (GM-only, in the bindings write queue).
 async function cleanProbe(page) {
   await page.evaluate(async (NAME) => {
     const { SyncRegistry } = await import('/modules/omnipresence/scripts/sync-registry.js');
-    for (const a of game.actors.filter(a => a.name.startsWith(NAME))) await SyncRegistry.unenroll(a);
+    const { Bindings } = await import('/modules/omnipresence/scripts/bindings.js');
+    for (const a of game.actors.filter(a => a.name.startsWith(NAME))) {
+      const omniId = a.getFlag('omnipresence', 'id');
+      await SyncRegistry.unenroll(a);
+      await Bindings.unbind(omniId);
+    }
   }, NAME);
   await sweepProbes(page, NAME);
 }
