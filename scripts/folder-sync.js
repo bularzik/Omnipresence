@@ -1492,7 +1492,13 @@ export class FolderSync {
       members: journalIds
         .map(id => game.journal.get(id))
         .filter(Boolean)
-        .map(j => ({ id: j.id, omniId: j.getFlag('omnipresence', 'id') }))
+        .map(j => {
+          const omniId = j.getFlag('omnipresence', 'id');
+          // Captured now, while the binding is live: each member's own delete
+          // handler may drop it before this folder's handler runs.
+          const binding = omniId ? Bindings.get(omniId) : null;
+          return { id: j.id, omniId, bound: binding?.type === 'JournalEntry' && binding.id === j.id };
+        })
     });
   }
 
@@ -1523,7 +1529,7 @@ export class FolderSync {
         // Captured member flags are player-writable too (#2): only copies
         // bound to the member that carried the id, inside this root's tree, go.
         const omniIds = members
-          .filter(m => m.omniId && Bindings.get(m.omniId)?.type === 'JournalEntry' && Bindings.get(m.omniId)?.id === m.id)
+          .filter(m => m.omniId && m.bound)
           .map(m => m.omniId);
         const treeIds = new Set(this._packTreeNodes(rootId).map(n => n.id));
         const docs = await pack.getDocuments();

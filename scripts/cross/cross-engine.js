@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, planLevelGrant, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, bindGuardState, buildCrossingRows, applyCrossingToRecord, planLevelGrant, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart, rememberPicks } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -32,9 +32,12 @@ export class CrossEngine {
 
   static registerSettings() {
     // An id a pair record references is bound only by the link flow or a GM import, never automatically.
+    // The guard follows the links pack, not the feature: it applies on Foundry 13 and on
+    // unsupported systems too, wherever the (shared) pack is present.
     Bindings.registerBindGuard(omniId => forbidsAutoBind({
-      available: this.available(), indexLoaded: this.indexLoaded, referenced: this.referencedIds.has(omniId)
+      packPresent: !!LinkStore.pack, indexLoaded: this.indexLoaded, referenced: this.referencedIds.has(omniId)
     }));
+    Bindings.registerGuardState(() => bindGuardState({ packPresent: !!LinkStore.pack, indexLoaded: this.indexLoaded }));
     game.settings.register('omnipresence', this.OVERRIDES_SETTING, {
       name: 'Cross-system pick overrides', scope: 'world', config: false, type: Object, default: {}
     });
@@ -77,15 +80,30 @@ export class CrossEngine {
     }
   }
 
-  /** Rebuild linkIndex from the links pack. */
+  /**
+   * Rebuild linkIndex from the links pack. Where the feature is unavailable
+   * (Foundry 13, an unsupported system) but the pack exists, only the set of
+   * referenced ids is loaded, for the bind guard; nothing else is touched.
+   */
   static async refreshIndex() {
     const previousPending = this.pendingHere;
     const nextIndex = new Map();
     const nextCache = new Map();
-    this.pendingHere = 0;
-    if (!this.available()) { this.linkIndex = nextIndex; this.recordCache = nextCache; return; }
+    if (!LinkStore.pack) {
+      this.linkIndex = nextIndex; this.recordCache = nextCache; this.referencedIds = new Set(); this.pendingHere = 0;
+      return;
+    }
     const records = await LinkStore.all();
-    this.pendingHere = game.user.isGM ? pendingEntries(records, game.system.id).length : 0;
+    const referenced = new Set(records.flatMap(r => ['home', 'away'].map(side => r.sides?.[side]?.omniId).filter(Boolean)));
+    if (!this.available()) {
+      this.linkIndex = nextIndex; this.recordCache = nextCache; this.pendingHere = 0;
+      this.referencedIds = referenced;
+      this.indexLoaded = true;
+      return;
+    }
+    // Assigned only after the await: a directory re-render while the pack is read
+    // must show the old count, never a transient zero that hides the button.
+    const nextPending = game.user.isGM ? pendingEntries(records, game.system.id).length : 0;
     for (const record of records) {
       for (const side of ['home', 'away']) {
         const omniId = record.sides?.[side]?.omniId;
@@ -98,8 +116,9 @@ export class CrossEngine {
     }
     this.linkIndex = nextIndex;
     this.recordCache = nextCache;
-    this.referencedIds = new Set(records.flatMap(r => ['home', 'away'].map(side => r.sides?.[side]?.omniId).filter(Boolean)));
+    this.referencedIds = referenced;
     this.indexLoaded = true;
+    this.pendingHere = nextPending;
     // The directory's pending-characters button follows the count.
     if (previousPending !== this.pendingHere) ui.actors?.render();
     Hooks.callAll('omnipresence.crossIndexRefreshed');
@@ -116,12 +135,66 @@ export class CrossEngine {
   }
 
   /** Load the index before the bindings are built, so the bind guard can answer. */
-  static async loadIndex() {
-    if (!this.available()) return;
-    await this.refreshIndex();
+  static async loadIndex({ attempts = 3, delayMs = 1000, background = true } = {}) {
+    if (!LinkStore.pack) return;   // no links pack: the guard is inert, nothing to load
+    // A failed read is retried a few times within this login (bounded: about
+    // two seconds at most) before the bindings build has to run without it.
+    if (await this._tryLoad(attempts, delayMs)) return;
+    if (background) this._scheduleBackgroundRetry(5, 30000);
+  }
+
+  static _loading = null;
+  static _retryTimer = null;
+
+  /** Load the index up to `attempts` times; never overlaps another load in flight. Never throws. */
+  static _tryLoad(attempts, delayMs) {
+    if (this._loading) return this._loading;
+    this._loading = (async () => {
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        try {
+          await this.refreshIndex();
+          return true;
+        } catch (err) {
+          console.error(`Omnipresence | link index load failed (attempt ${attempt} of ${attempts})`, err);
+          if (attempt < attempts && delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
+      }
+      return false;
+    })().finally(() => { this._loading = null; });
+    return this._loading;
+  }
+
+  /**
+   * After the login attempts failed: a few more tries in the background, a
+   * long pause apart, stopping at the first success. Independent of init (it
+   * applies wherever the links pack is present) and cancelled on unload.
+   */
+  static _scheduleBackgroundRetry(left, delayMs) {
+    if (left <= 0 || this._retryTimer) return;
+    this._retryTimer = setTimeout(async () => {
+      this._retryTimer = null;
+      try {
+        if (this.indexLoaded || !LinkStore.pack) return;
+        if (!(await this._tryLoad(1, 0))) this._scheduleBackgroundRetry(left - 1, delayMs);
+      } catch (err) {
+        console.error('Omnipresence | background link index retry failed', err);
+      }
+    }, delayMs);
+  }
+
+  static _watching = false;
+
+  /** The guard's index follows links-pack changes (here or on another client), also where the feature is unavailable. */
+  static _watchLinksPack() {
+    if (this._watching) return;
+    this._watching = true;
+    for (const hook of ['createJournalEntry', 'updateJournalEntry', 'deleteJournalEntry']) {
+      Hooks.on(hook, doc => { if (doc.pack === LinkStore.PACK_ID) this.scheduleIndexRefresh(); });
+    }
   }
 
   static async init() {
+    if (game.user.isGM && LinkStore.pack) this._watchLinksPack();
     if (!this.available()) return;
     await this.refreshIndex();
     if (this.pendingHere) ui.actors?.render();
@@ -134,9 +207,7 @@ export class CrossEngine {
     });
     // Other clients' links, publishes and unlinks keep this client's index (and
     // so its badges and menu entries) current without a reload.
-    for (const hook of ['createJournalEntry', 'updateJournalEntry', 'deleteJournalEntry']) {
-      Hooks.on(hook, doc => { if (doc.pack === LinkStore.PACK_ID) this.scheduleIndexRefresh(); });
-    }
+    this._watchLinksPack();
     registerItemMenu(game.system.id, {
       name: game.i18n.localize('OMNIPRESENCE.cross.swap.menu'),
       icon: '<i class="fas fa-right-left"></i>',
@@ -279,6 +350,8 @@ export class CrossEngine {
   }
 
   static cancelPending() {
+    clearTimeout(this._retryTimer);
+    this._retryTimer = null;
     for (const t of this._timers.values()) clearTimeout(t);
     this._timers.clear();
   }
@@ -469,8 +542,24 @@ export class CrossEngine {
       }
       // Never discard a character a saved record points at: if the save threw,
       // re-read to see whether the write landed.
-      const latest = saveResolved ? null : await LinkStore.get(fresh.pairId).catch(() => null);
-      if (awayCreationOutcome({ saveResolved, record: latest, omniId: boundId }) === 'discard') {
+      let rereadFailed = false;
+      const latest = saveResolved ? null : await LinkStore.get(fresh.pairId).catch(() => { rereadFailed = true; return null; });
+      const outcome = awayCreationOutcome({
+        saveResolved, saveThrew: !!saveError, rereadFailed, record: latest, omniId: boundId
+      });
+      if (outcome === 'unknown') {
+        // The save threw and the record cannot be read back: the write may have
+        // landed, and deleting a character a saved record points at is the worse
+        // error. Keep the actor and its binding; the next GM login's pending/linked
+        // logic settles it (linked to this actor: fine; still pending: an unlinked
+        // leftover the GM can delete).
+        console.warn('Omnipresence | the link save failed and its state could not be read back; keeping the new character', saveError);
+        throw Object.assign(
+          new Error(game.i18n.format('OMNIPRESENCE.cross.create.unconfirmed', { name: actor.name })),
+          { omniUnconfirmed: true }
+        );
+      }
+      if (outcome === 'discard') {
         if (saveError) throw saveError;
         // Claimed elsewhere while we were creating: remove the character this call just made.
         await this._discardAway(actor, boundId);
@@ -478,8 +567,10 @@ export class CrossEngine {
         return null;
       }
     } catch (err) {
+      if (err?.omniUnconfirmed) throw err;   // kept on purpose; the screen shows the message and stays open
       await this._discardAway(actor, boundId);
       console.error('Omnipresence | creating the linked character failed', err);
+      await this._rememberPicks(fresh.pairId, picks);
       // The record was never changed, so it is still pending and the screen can retry.
       throw new Error(game.i18n.format('OMNIPRESENCE.cross.create.failed', { reason: err.message }), { cause: err });
     }
@@ -506,6 +597,24 @@ export class CrossEngine {
       } catch (err) {
         console.error('Omnipresence | could not drop the binding of the removed character', err);
       }
+    }
+  }
+
+  /**
+   * The link was not saved and the partly built character is gone: keep the
+   * GM's picks on the still-pending record so the create screen preselects them
+   * on retry. Inside the serialized write, re-reading the record first; never
+   * written onto a record that is no longer pending, and never allowed to mask
+   * the failure being reported.
+   */
+  static async _rememberPicks(pairId, picks) {
+    try {
+      await this._enqueue(async () => {
+        const next = rememberPicks(await LinkStore.get(pairId), picks);
+        if (next) await LinkStore.save(next);
+      });
+    } catch (err) {
+      console.error('Omnipresence | could not remember the picks on the pending record', err);
     }
   }
 
@@ -668,7 +777,7 @@ export class CrossEngine {
       const latest = (await LinkStore.get(record.pairId)) ?? record;
       const next = applyCrossingToRecord({
         record: latest, from, rows, applied, dismissed: dismissIds, destSnapshotBefore, destSnapshotAfter,
-        complete: complete && !failure, now: new Date().toISOString(), rule
+        complete: complete && !failure, now: new Date().toISOString(), rule, rules
       });
       await LinkStore.save(next);
     });

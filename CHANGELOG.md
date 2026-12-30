@@ -11,6 +11,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Entering 0 on a level row now means the same under both level rules.**
+  Applying a level row with 0 when it suggested levels keeps them for a later
+  crossing, where the default "Match the
+  converted level" rule used to count them as taken; **Dismiss** discards them
+  under both rules. A row that suggested 0 (it exists only because the other
+  character gained a level) still counts the levels when applied.
+- **The linked-character id guard now also applies on Foundry 13 and unsupported
+  systems.** A sync id that a linked-character record references can no longer
+  be auto-bound by a document in a world where linked characters are
+  unavailable, as long as the shared links pack is present. Nothing else about
+  the feature changes there (no menus, screens or settings).
+
+### Fixed
+- **Per level gained: a leftover carry is cleared when the other character is at
+  its maximum level.** It could otherwise sit on the record unoffered for good.
+- **A failed "Create linked character" now remembers your picks.** When creating
+  the character failed before the link was saved, the class, subclass, ancestry
+  and community you chose are kept on the pending character, so the create
+  screen starts on them again (including the subclass) when you retry.
+- **The pending-characters button no longer flickers away** while the linked
+  characters list refreshes.
+- **The crossing screen no longer keeps an old suggested value as if you had
+  typed it.** After Dismiss re-draws the rows, a row you had not edited shows its
+  new suggestion; only values, ticks and "create as" choices you changed stay.
+- **A failed link-index read is retried, and the GM is told if it still fails.**
+  The linked-characters pack is now read up to three times at login before the
+  first bindings build of an upgraded world. If it still cannot be read, ids the
+  build cannot check are not bound (as before) and a notice tells the GM to use
+  "Keep this one" in the Omnipresence dashboard.
+- **Creating a linked character no longer deletes it when the link's state is
+  unknown.** If saving the link failed and the record could not be read back
+  either, the new character is kept (the write may have landed) and the GM is
+  told to reopen the pending list, instead of the character being deleted.
+- **Sync bindings no longer pile up for documents that are gone.** Deleting a
+  synced actor, journal or folder now removes its binding (the record that says
+  which document may write a sync id's shared copy), and the active GM's login
+  clears the bindings of documents deleted earlier, in one write. Unenrolling
+  keeps its binding, and so do ids a linked-character record references and ids
+  another document still carries.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

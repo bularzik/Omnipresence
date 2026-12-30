@@ -576,9 +576,9 @@ test('level row destGain is 0 when the destination did not gain or went down', (
 });
 
 // ---------------------------------------------------------------- screen state across re-renders
-import { mergeRowState } from '../scripts/cross/cross-logic.js';
+import { mergeRowState, readRowState } from '../scripts/cross/cross-logic.js';
 
-test('mergeRowState keeps the GM\'s choices for rows still present, defaults new ones, drops vanished ones', () => {
+test('mergeRowState keeps the GM\'s edited choices for rows still present, defaults new ones, drops vanished ones', () => {
   const rows = [
     { id: 'level', ticked: true, suggested: 2 },
     { id: 'gained:a', ticked: true, suggested: 1 },
@@ -588,17 +588,60 @@ test('mergeRowState keeps the GM\'s choices for rows still present, defaults new
   const previous = {
     ticked: { level: true, 'gained:a': false, 'qty:b': true, 'currency': true },
     values: { level: '3', 'qty:b': '', currency: '200' },
-    createAs: { 'gained:a': 'Compendium.x.y.Item.z', currency: 'ignored' }
+    createAs: { 'gained:a': 'Compendium.x.y.Item.z', currency: 'ignored' },
+    edited: {
+      ticked: { 'gained:a': true, 'qty:b': true, currency: true },
+      values: { level: true, 'qty:b': true, currency: true },
+      createAs: { 'gained:a': true, currency: true }
+    }
   };
   const merged = mergeRowState(previous, rows);
   assert.deepEqual(merged.ticked, { level: true, 'gained:a': false, 'qty:b': true, 'lost:new': true });
   assert.equal(merged.values.level, '3');
+  assert.equal(merged.values['qty:b'], '');             // the GM cleared it: that is an edit
   assert.equal(merged.values['gained:a'], 1);          // default from the row
   assert.equal(merged.values['lost:new'], 0);
   assert.equal('currency' in merged.values, false);
   assert.equal(merged.createAs['gained:a'], 'Compendium.x.y.Item.z');
   assert.equal('currency' in merged.createAs, false);
+  assert.equal('currency' in merged.edited.values, false);
   assert.equal(mergeRowState(null, rows).ticked.level, true);
+});
+
+test('mergeRowState: an unedited row takes the NEW suggestion, an edited row keeps the GM\'s value', () => {
+  const before = [
+    { id: 'level', ticked: true, suggested: 2 },
+    { id: 'qty:b', ticked: true, suggested: 4 },
+    { id: 'lost:c', ticked: true, suggested: 0 }
+  ];
+  const first = mergeRowState(null, before);
+  // The screen read the DOM: level untouched, qty:b typed by the GM, lost:c unticked by the GM.
+  const read = readRowState(first, before, { ticked: { level: true, 'qty:b': true, 'lost:c': false }, values: { level: '2', 'qty:b': '7' }, createAs: {} });
+  const after = [
+    { id: 'level', ticked: true, suggested: 3 },       // suggestion moved (destination edited meanwhile)
+    { id: 'qty:b', ticked: true, suggested: 5 },
+    { id: 'lost:c', ticked: false, suggested: 0 }      // default changed too
+  ];
+  const merged = mergeRowState(read, after);
+  assert.equal(merged.values.level, 3);                // stale suggestion is not kept as a GM edit
+  assert.equal(merged.values['qty:b'], '7');           // the GM's own value survives
+  assert.equal(merged.ticked['lost:c'], false);        // the GM's untick survives
+  assert.equal(merged.ticked.level, true);
+});
+
+test('readRowState: a value or tick equal to the row\'s default is not an edit; a change is, and stays one', () => {
+  const rows = [{ id: 'level', ticked: true, suggested: 2 }, { id: 'gained:a', ticked: true, suggested: 1 }];
+  const s = readRowState(null, rows, { ticked: { level: true, 'gained:a': true }, values: { level: '2', 'gained:a': '1' }, createAs: { 'gained:a': '' } });
+  assert.deepEqual(s.edited, { ticked: {}, values: {}, createAs: {} });
+  const t = readRowState(s, rows, { ticked: { level: false, 'gained:a': true }, values: { level: '0', 'gained:a': '1' }, createAs: { 'gained:a': 'Item.x' } });
+  assert.deepEqual(t.edited, { ticked: { level: true }, values: { level: true }, createAs: { 'gained:a': true } });
+  // an edit mark is never removed by reading: typing the suggestion back is still the GM's choice
+  const u = readRowState(t, rows, { ticked: { level: true, 'gained:a': true }, values: { level: '2', 'gained:a': '1' }, createAs: { 'gained:a': '' } });
+  assert.deepEqual(u.edited, { ticked: { level: true }, values: { level: true }, createAs: { 'gained:a': true } });
+  // a row the DOM no longer shows keeps its old state untouched
+  const v = readRowState(t, rows, { ticked: {}, values: {}, createAs: {} });
+  assert.equal(v.edited.values.level, true);
+  assert.equal(v.values.level, '0');
 });
 
 // ---------------------------------------------------------------- stale published state
@@ -699,14 +742,33 @@ test('awayCreationOutcome: only a character whose link was never saved is discar
   assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo(null), omniId: null }), 'discard');
 });
 
-// ---------------------------------------------------------------- bind guard
-import { forbidsAutoBind } from '../scripts/cross/cross-logic.js';
+test('awayCreationOutcome: a save that threw whose re-read also failed is unknown, never discarded', () => {
+  const linkedTo = id => ({ status: 'linked', sides: { away: { omniId: id } } });
+  const failed = { saveResolved: false, saveThrew: true, rereadFailed: true, record: null, omniId: 'a1' };
+  assert.equal(awayCreationOutcome(failed), 'unknown');
+  // the save did not throw (it saw the record claimed): nothing could have landed, so discard
+  assert.equal(awayCreationOutcome({ ...failed, saveThrew: false }), 'discard');
+  // the re-read worked: the ordinary branches decide
+  assert.equal(awayCreationOutcome({ ...failed, rereadFailed: false }), 'discard');
+  assert.equal(awayCreationOutcome({ ...failed, rereadFailed: false, record: linkedTo('a1') }), 'keep');
+  assert.equal(awayCreationOutcome({ ...failed, rereadFailed: false, record: linkedTo('other') }), 'discard');
+  // a resolved save is kept whatever the re-read did
+  assert.equal(awayCreationOutcome({ ...failed, saveResolved: true, saveThrew: false }), 'keep');
+  // no id was ever assigned: nothing to be unsure about
+  assert.equal(awayCreationOutcome({ ...failed, omniId: null }), 'discard');
+});
 
-test('forbidsAutoBind: referenced ids only, failing closed while the index has not loaded', () => {
-  assert.equal(forbidsAutoBind({ available: false, indexLoaded: false, referenced: false }), false);   // v13 / unsupported: inert
-  assert.equal(forbidsAutoBind({ available: true, indexLoaded: false, referenced: false }), true);     // cannot check yet: closed
-  assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: true }), true);
-  assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: false }), false);
+// ---------------------------------------------------------------- bind guard
+import { forbidsAutoBind, bindGuardState, rememberPicks } from '../scripts/cross/cross-logic.js';
+
+test('forbidsAutoBind: referenced ids only, failing closed while the index has not loaded, inert without the links pack', () => {
+  assert.equal(forbidsAutoBind({ packPresent: false, indexLoaded: false, referenced: false }), false);  // no links pack: inert, nothing blocked
+  assert.equal(forbidsAutoBind({ packPresent: false, indexLoaded: true, referenced: true }), false);
+  assert.equal(forbidsAutoBind({ packPresent: true, indexLoaded: false, referenced: false }), true);    // cannot check yet: closed
+  assert.equal(forbidsAutoBind({ packPresent: true, indexLoaded: true, referenced: true }), true);
+  assert.equal(forbidsAutoBind({ packPresent: true, indexLoaded: true, referenced: false }), false);
+  // The feature being unavailable (v13, unsupported system) is not an input: the pack alone decides.
+  assert.equal(forbidsAutoBind({ available: false, packPresent: true, indexLoaded: true, referenced: true }), true);
 });
 
 // ---------------------------------------------------------------- publish gate
@@ -1136,4 +1198,139 @@ test('a filed owed id missing from the current snapshot stays filed (a stale pub
   r.sides.home.owedFiled = ['c1', 'elsewhere'];
   const after = settle(r, crossHome(r).rows);
   assert.deepEqual([...after.sides.home.owedFiled].sort((a, b) => a.localeCompare(b)), ['c1', 'elsewhere']);
+});
+
+test('bindGuardState: inactive without the links pack, unknown until the index loaded, then ready', () => {
+  assert.equal(bindGuardState({ packPresent: false, indexLoaded: false }), 'inactive');   // no links pack: never blocks the build
+  assert.equal(bindGuardState({ packPresent: false, indexLoaded: true }), 'inactive');
+  assert.equal(bindGuardState({ packPresent: true, indexLoaded: false }), 'unknown');     // the index failed to load
+  assert.equal(bindGuardState({ packPresent: true, indexLoaded: true }), 'ready');       // also on v13 / unsupported systems
+});
+
+// ---------------------------------------------------------------- remembered picks on a pending record (op-u5m)
+
+test('rememberPicks: writes the GM\'s picks onto a pending record and touches nothing else', () => {
+  const rec = { pairId: 'p', status: 'pending', plan: { level: 3, scores: { a: 1 }, excludedItemIds: ['x'] }, sides: { home: { omniId: 'h' }, away: { omniId: null } } };
+  const before = structuredClone(rec);
+  const out = rememberPicks(rec, { className: 'Wizard', subclassName: 'School of Fire', origin: 'Elf', background: 'Sage', uuids: { class: 'Compendium.a' } });
+  assert.deepEqual(out.plan.picks, { className: 'Wizard', subclassName: 'School of Fire', origin: 'Elf', background: 'Sage' });
+  const { picks, ...planRest } = out.plan;
+  assert.deepEqual({ ...out, plan: planRest }, before);
+  assert.deepEqual(rec, before);                                         // the input is not mutated
+});
+
+test('rememberPicks: never writes onto a record that is no longer pending, or onto nothing', () => {
+  const picks = { className: 'Wizard', subclassName: 'X', origin: 'Elf', background: 'Sage' };
+  assert.equal(rememberPicks({ status: 'linked', plan: {} }, picks), null);
+  assert.equal(rememberPicks(null, picks), null);
+  assert.equal(rememberPicks({ status: 'pending', plan: {} }, null), null);
+});
+
+test('rememberPicks: keeps only named picks and overwrites older remembered ones', () => {
+  const rec = { status: 'pending', plan: { picks: { className: 'Old', subclassName: 'Old', origin: 'Old', background: 'Old' } } };
+  const out = rememberPicks(rec, { className: 'Rogue', subclassName: null, origin: '', background: 'Noble' });
+  assert.deepEqual(out.plan.picks, { className: 'Rogue', background: 'Noble' });
+});
+
+// ---------------------------------------------------------------- level rows: one meaning for 0, and carries at the maximum
+
+test('perLevel: a carry on the source is cleared when the destination has no room, whatever row is applied', () => {
+  const base = { home: snap('dnd5e', 5), away: snap('daggerheart', 10) };
+  const make = () => {
+    const r = linked({ base, cur: { home: snap('dnd5e', 5, { currencyGp: 50 }), away: base.away }, credited: { home: 5, away: 10 } });
+    r.sides.home.levelCarry = 1;
+    return r;
+  };
+  const cross = (r, extra = {}) => {
+    const { rows } = buildCrossingRows({ record: r, from: 'home', destSnapshot: base.away, rules, rule: PL });
+    assert.equal(rowOf(rows, 'level'), undefined);                       // no new gain, the carry converts to nothing: no level row
+    return applyCrossingToRecord({
+      record: r, from: 'home', rows, rule: PL, rules, applied: [{ rowId: 'currency', value: 50 }], dismissed: [],
+      destSnapshotAfter: base.away, complete: false, now: T2, ...extra
+    });
+  };
+  assert.equal(cross(make()).sides.home.levelCarry, 0);                  // destination at its maximum (Daggerheart 10)
+  // Dismissing counts as applying a row too.
+  const dismissed = cross(make(), { applied: [], dismissed: ['currency'] });
+  assert.equal(dismissed.sides.home.levelCarry, 0);
+  // With room left the carry is untouched, and so it is when nothing was applied at all.
+  const roomy = linked({ base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) }, cur: { home: snap('dnd5e', 5, { currencyGp: 50 }), away: snap('daggerheart', 4) }, credited: { home: 5, away: 4 } });
+  roomy.sides.home.levelCarry = 1;
+  const rows2 = buildCrossingRows({ record: roomy, from: 'home', destSnapshot: snap('daggerheart', 4), rules, rule: PL }).rows;
+  const kept = applyCrossingToRecord({ record: roomy, from: 'home', rows: rows2, rule: PL, rules, applied: [{ rowId: 'currency', value: 50 }], dismissed: [], destSnapshotAfter: snap('daggerheart', 4), complete: false, now: T2 });
+  assert.equal(kept.sides.home.levelCarry, 1);
+  const none = applyCrossingToRecord({ record: make(), from: 'home', rows: [], rule: PL, rules, applied: [], dismissed: [], destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.equal(none.sides.home.levelCarry, 1);
+  // The target rule is not touched by this.
+  const t = applyCrossingToRecord({ record: make(), from: 'home', rows: [], rule: 'target', rules, applied: [], dismissed: [], destSnapshotAfter: base.away, complete: false, now: T2 });
+  assert.equal(t.sides.home.levelCarry, 1);
+});
+
+test('target: applying a level row with 0 when more was suggested keeps the levels for later', () => {
+  const r = setLevel(start(5, 3), 'home', 8);
+  const before = rowFor(r, 'home', 3, 'target');
+  assert.ok(before.suggested > 0);
+  const c = crossing(r, 'home', 3, 0, { rule: 'target' });
+  assert.equal(c.rec.sides.home.creditedLevel, 5);                         // not advanced
+  assert.equal(c.rec.sides.away.creditedLevel, 3);
+  assert.equal(c.rec.sides.home.levelCarry ?? 0, r.sides.home.levelCarry ?? 0);
+  assert.equal(c.rec.baseline.home.level, r.baseline.home.level);
+  assert.deepEqual(rowFor(c.rec, 'home', 3, 'target'), before);            // offered again, identical
+});
+
+test('target: applying 0 when nothing was suggested counts the levels, as before', () => {
+  const r = setLevel(start(5, 3), 'home', 6);
+  const before = rowFor(r, 'home', 3, 'target');
+  assert.equal(before.suggested, 0);                                       // the row exists only because the source gained a level
+  const c = crossing(r, 'home', 3, 0, { rule: 'target' });
+  assert.equal(c.rec.sides.home.creditedLevel, 6);
+  assert.equal(rowFor(c.rec, 'home', 3, 'target'), undefined);
+});
+
+test('target: a partial grant behaves as before, and dismiss discards', () => {
+  const r = setLevel(start(5, 3), 'home', 11);
+  const before = rowFor(r, 'home', 3, 'target');
+  assert.ok(before.suggested >= 2);
+  const c = crossing(r, 'home', 3, 1, { rule: 'target' });
+  assert.equal(c.rec.sides.home.creditedLevel, 11);
+  assert.equal(c.rec.sides.away.creditedLevel, 4);                         // 3 + 1
+  const d = crossing(r, 'home', 3, 0, { rule: 'target', dismiss: true });
+  assert.equal(d.rec.sides.home.creditedLevel, 11);
+  assert.equal(d.rec.sides.away.creditedLevel, 3);
+  assert.equal(rowFor(d.rec, 'home', 3, 'target'), undefined);
+});
+
+test('perLevel: a row whose carry converts to at least one level is offered again after applying 0', () => {
+  const r = setLevel(start(5, 3), 'home', 8);                              // 3 levels: worth 1 Daggerheart level, 1 over
+  const first = rowFor(r, 'home', 3);
+  assert.equal(first.suggested, 1);
+  const c = crossing(r, 'home', 3, 0);
+  const again = rowFor(c.rec, 'home', 3);
+  assert.equal(again.suggested, 1);                                        // the kept levels are offered again
+  assert.equal(c.rec.sides.home.levelCarry, 3);
+  // Dismiss discards under perLevel too.
+  assert.equal(rowFor(crossing(r, 'home', 3, 0, { dismiss: true }).rec, 'home', 3), undefined);
+});
+
+test('readRowState: a tick the GM changed stays theirs across two merges, even when the default flips to it and back', () => {
+  const row = ticked => [{ id: 'qty:b', ticked, suggested: 4 }];
+  let state = mergeRowState(null, row(true));
+  state = readRowState(state, row(true), { ticked: { 'qty:b': false }, values: {}, createAs: {} });   // GM unticks
+  state = mergeRowState(state, row(false));                                                            // default flips to unticked
+  assert.equal(state.ticked['qty:b'], false);
+  state = readRowState(state, row(false), { ticked: { 'qty:b': false }, values: {}, createAs: {} });  // equals the default now
+  state = mergeRowState(state, row(true));                                                             // default flips back
+  assert.equal(state.ticked['qty:b'], false);                                                          // still the GM's untick
+  // a vanished row drops its mark
+  assert.deepEqual(mergeRowState(state, []).edited, { ticked: {}, values: {}, createAs: {} });
+});
+
+test('readRowState: a typed value stays theirs across two merges, even when the suggestion moves onto it and away', () => {
+  const row = suggested => [{ id: 'level', ticked: true, suggested }];
+  let state = mergeRowState(null, row(2));
+  state = readRowState(state, row(2), { ticked: {}, values: { level: '5' }, createAs: {} });
+  state = mergeRowState(state, row(5));
+  state = readRowState(state, row(5), { ticked: {}, values: { level: '5' }, createAs: {} });           // equals the suggestion now
+  state = mergeRowState(state, row(3));
+  assert.equal(state.values.level, '5');
 });

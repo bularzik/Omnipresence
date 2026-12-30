@@ -1,6 +1,6 @@
 {
   "OMNIPRESENCE.settings.crossLevelRule.name": "Linked characters: level suggestion",
-  "OMNIPRESENCE.settings.crossLevelRule.hint": "How many levels a crossing suggests for the other character. Match the converted level keeps the pair aligned: the suggestion brings the destination up to the source's level converted to its own system. Per level gained rewards what was earned on that trip: each Daggerheart level is worth 2 dnd5e levels, and 2 dnd5e levels are worth 1 Daggerheart level, rounded down, with the odd level carried to the next crossing. Under per level gained, an unused odd level is kept for the next crossing, and entering 0 keeps the levels for later while Dismiss discards them. You can still change the number on every row. This is set per world: it applies to crossings run in this world.",
+  "OMNIPRESENCE.settings.crossLevelRule.hint": "How many levels a crossing suggests for the other character. Match the converted level keeps the pair aligned: the suggestion brings the destination up to the source's level converted to its own system. Per level gained rewards what was earned on that trip: each Daggerheart level is worth 2 dnd5e levels, and 2 dnd5e levels are worth 1 Daggerheart level, rounded down, with the odd level carried to the next crossing. Under either rule, entering 0 keeps those levels for a later crossing and Dismiss discards them. You can still change the number on every row. This is set per world: it applies to crossings run in this world.",
   "OMNIPRESENCE.settings.crossLevelRule.target": "Match the converted level",
   "OMNIPRESENCE.settings.crossLevelRule.perLevel": "Per level gained",
   "OMNIPRESENCE.settings.dashboard.name": "Omnipresence Sync",
@@ -127,6 +127,7 @@
   "OMNIPRESENCE.dashboard.hintGm": "GM",
   "OMNIPRESENCE.dashboard.hintYes": "yes",
   "OMNIPRESENCE.dashboard.hintNo": "no",
+  "OMNIPRESENCE.notifications.indexUnavailable": "Omnipresence could not read the linked-characters index, so some synced documents were not bound automatically. Open the Omnipresence dashboard and use Keep this one on the listed ids.",
   "OMNIPRESENCE.notifications.upgradeDuplicates": "Omnipresence: {count} sync ids are shared by more than one document — open the Omnipresence dashboard to keep one of each.",
   "OMNIPRESENCE.notifications.inheritedCleared": "Omnipresence: these documents carried another document's sync id and were taken out of sync: {names}. Enroll one again to share it as its own document.",
   "OMNIPRESENCE.macroConfirm.title": "Omnipresence — Install Script Macros?",
@@ -172,6 +173,7 @@
   "OMNIPRESENCE.cross.create.done": "{name} was created and linked.",
   "OMNIPRESENCE.cross.create.wrongSystem": "This pending character is for a different game system and cannot be created in this world. Nothing was written.",
   "OMNIPRESENCE.cross.link.notCharacter": "{name} is not a player character, so it cannot be linked. Nothing was written.",
+  "OMNIPRESENCE.cross.create.unconfirmed": "{name} was created, but Omnipresence could not confirm whether the link was saved, so the character was kept. Close this window and reopen the pending list: if it shows as linked, nothing more is needed; if it is still pending, delete the new unlinked character and create it again.",
   "OMNIPRESENCE.cross.create.claimed": "That character was already created in another world.",
   "OMNIPRESENCE.cross.link.refused": "{name} cannot be linked: its sync id is already used by another character. Nothing was written.",
   "OMNIPRESENCE.cross.owedChat": "{name} has {count} level-ups to take.",

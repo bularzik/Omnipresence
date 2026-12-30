@@ -290,7 +290,7 @@ export function buildCrossingRows({ record, from, destSnapshot, rules, rule = 't
  * destination really changed (destSnapshotBefore to destSnapshotAfter), so destination changes this crossing did not touch stay visible
  * to a crossing in the other direction.
  */
-export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotBefore, destSnapshotAfter, complete, now, rule = 'target' }) {
+export function applyCrossingToRecord({ record, from, rows, applied, dismissed, destSnapshotBefore, destSnapshotAfter, complete, now, rule = 'target', rules = null }) {
   const r = clone(record);
   const to = otherSide(from);
   const source = r.sides[from].snapshot;
@@ -314,6 +314,11 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
 
     switch (row.kind) {
       case 'level': {
+        // Entering 0 on a row that suggested more means "keep for later", under
+        // both rules: nothing is counted and nothing else changes for the level,
+        // so the row is offered again at the next crossing. (perLevel keeps the
+        // levels in the carry through planLevelGrant below.) Dismiss discards.
+        if (a && levelRuleOf(rule) !== 'perLevel' && (Number(a.value) || 0) === 0 && (row.suggested ?? 0) > 0) break;
         bFrom.level = source.level;
         // creditedLevel means "levels seen or owed", whatever the rule. It never
         // goes down: a side that has not yet taken levels it is owed sits below
@@ -395,6 +400,15 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
   r.sides[from].owedFiled = [...filed];
   r.sides[from].levelSeen = source.level;
 
+  // perLevel: a crossing from this side with a destination that has no room
+  // left (its system maximum) can never use a carry, so it is cleared whatever
+  // rows were applied or dismissed; otherwise a leftover carry would sit there
+  // unoffered for good.
+  if (levelRuleOf(rule) === 'perLevel' && rules && (appliedBy.size > 0 || dismissedSet.size > 0)) {
+    const room = roomFor({ record: r, to, rules, destLevel: after.level });
+    if (room <= 0) r.sides[from].levelCarry = 0;
+  }
+
   if (complete) r.storyAt = to;
   r.baselineAt = now;
   return r;
@@ -446,19 +460,83 @@ export function nextPendingLevel({ current, changed, credited, max = Infinity })
   return target > (Number(current) || 0) ? target : null;
 }
 
+const sameValue = (a, b) => String(a ?? '') === String(b ?? '');
+
 /**
  * Carry the crossing screen's per-row state (ticks, edited values, "create as"
- * choices) across a re-render. Rows still present keep what the GM set, new
- * rows get their defaults, rows that vanished are dropped.
+ * choices) across a re-render. Only what the GM actually changed is kept
+ * (`edited`, set by readRowState): an unedited row takes the NEW suggestion and
+ * default, so a stale suggestion is never kept as though the GM typed it. Rows
+ * that vanished are dropped.
  */
 export function mergeRowState(previous, rows) {
   const prev = previous ?? {};
-  const out = { ticked: {}, values: {}, createAs: {} };
+  const was = prev.edited ?? {};
+  const out = { ticked: {}, values: {}, createAs: {}, edited: { ticked: {}, values: {}, createAs: {} } };
   for (const row of rows ?? []) {
-    out.ticked[row.id] = prev.ticked && row.id in prev.ticked ? !!prev.ticked[row.id] : !!row.ticked;
-    if (prev.values && row.id in prev.values) out.values[row.id] = prev.values[row.id];
-    else if (row.suggested !== null && row.suggested !== undefined) out.values[row.id] = row.suggested;
-    if (prev.createAs && row.id in prev.createAs) out.createAs[row.id] = prev.createAs[row.id];
+    const id = row.id;
+    if (was.ticked?.[id] && prev.ticked && id in prev.ticked) {
+      out.ticked[id] = !!prev.ticked[id];
+      out.edited.ticked[id] = true;
+    } else {
+      out.ticked[id] = !!row.ticked;
+    }
+    if (was.values?.[id] && prev.values && id in prev.values) {
+      out.values[id] = prev.values[id];
+      out.edited.values[id] = true;
+    } else if (row.suggested !== null && row.suggested !== undefined) {
+      out.values[id] = row.suggested;
+    }
+    if (was.createAs?.[id] && prev.createAs && id in prev.createAs) {
+      out.createAs[id] = prev.createAs[id];
+      out.edited.createAs[id] = true;
+    }
+  }
+  return out;
+}
+
+/**
+ * Fold what the screen's inputs show right now into the row state, judged
+ * against the rows currently displayed: a value counts as the GM's (edited)
+ * once it differs from that row's suggestion, a tick once it differs from the
+ * row's default, a "create as" choice once one is picked, and stays so. Rows
+ * the inputs do not show are left as they were.
+ * @param {object|null} previous the state from mergeRowState/readRowState
+ * @param {Array} rows the rows the inputs were rendered from
+ * @param {{ticked: Object, values: Object, createAs: Object}} read the inputs' current contents
+ */
+export function readRowState(previous, rows, read) {
+  const out = {
+    ticked: { ...(previous?.ticked ?? {}) }, values: { ...(previous?.values ?? {}) }, createAs: { ...(previous?.createAs ?? {}) },
+    edited: {
+      ticked: { ...(previous?.edited?.ticked ?? {}) },
+      values: { ...(previous?.edited?.values ?? {}) },
+      createAs: { ...(previous?.edited?.createAs ?? {}) }
+    }
+  };
+  const byId = new Map((rows ?? []).map(r => [r.id, r]));
+  // Marks are only ever added here: once the GM changed a tick, value or choice
+  // it stays theirs, even if the row's default later moves onto it. They are
+  // dropped only when the row itself disappears (mergeRowState).
+  const mark = (field, id, differs) => {
+    if (differs) out.edited[field][id] = true;
+  };
+  for (const [id, checked] of Object.entries(read?.ticked ?? {})) {
+    const row = byId.get(id);
+    if (!row) continue;
+    out.ticked[id] = !!checked;
+    mark('ticked', id, !!checked !== !!row.ticked);
+  }
+  for (const [id, value] of Object.entries(read?.values ?? {})) {
+    const row = byId.get(id);
+    if (!row) continue;
+    out.values[id] = value;
+    mark('values', id, !sameValue(value, row.suggested));
+  }
+  for (const [id, value] of Object.entries(read?.createAs ?? {})) {
+    if (!byId.has(id)) continue;
+    out.createAs[id] = value;
+    mark('createAs', id, !!value);
   }
   return out;
 }
@@ -523,26 +601,61 @@ export function badgeParts({ record, side, currentLevel }) {
 }
 
 /**
- * After createAway's record save: keep the character when the save resolved,
+ * After createAway's record save: 'keep' the character when the save resolved,
  * or when it threw but a re-read shows the record linked to this very
- * character (the write landed). Otherwise it is discarded. Never discard a
- * character a saved record points at.
+ * character (the write landed). 'unknown' when the save threw AND the re-read
+ * itself failed: the write may have landed, and deleting a character a saved
+ * record points at is the worse error, so the character is kept and the GM is
+ * told. Otherwise 'discard'. Never discard a character a saved record points at.
  */
-export function awayCreationOutcome({ saveResolved, record, omniId }) {
+export function awayCreationOutcome({ saveResolved, saveThrew = false, rereadFailed = false, record, omniId }) {
   if (saveResolved) return 'keep';
   if (omniId && record?.status === 'linked' && record.sides?.away?.omniId === omniId) return 'keep';
+  if (omniId && saveThrew && rereadFailed) return 'unknown';
   return 'discard';
+}
+
+
+/**
+ * The pending record with the GM's picks remembered on it (plan.picks), so the
+ * create screen preselects them when createAway failed before the link was
+ * saved. Names only, and only the ones that were actually picked. Returns null
+ * when the record is no longer pending (never write picks onto a linked or
+ * missing record); everything else on the record is left as it is.
+ */
+export function rememberPicks(record, picks) {
+  if (!record || record.status !== 'pending' || !picks) return null;
+  const r = clone(record);
+  const kept = {};
+  for (const field of ['className', 'subclassName', 'origin', 'background']) {
+    if (typeof picks[field] === 'string' && picks[field]) kept[field] = picks[field];
+  }
+  r.plan = { ...(r.plan ?? {}), picks: kept };
+  return r;
 }
 
 /**
  * May the module refuse to auto-bind this sync id? True for an id any pair
  * record references (either side, any system), and, failing closed, for every
- * id until the index of records has loaded. Inert where the feature is not
- * available (Foundry 13, unsupported system).
+ * id until the index of records has loaded. It follows the links pack, not the
+ * cross-system feature: a world where the feature is unavailable (Foundry 13,
+ * an unsupported system) still shares that pack, so the guard applies there
+ * too. Inert only where the pack is absent.
  */
-export function forbidsAutoBind({ available, indexLoaded, referenced }) {
-  if (!available) return false;
+export function forbidsAutoBind({ packPresent, indexLoaded, referenced }) {
+  if (!packPresent) return false;
   return !indexLoaded || !!referenced;
+}
+
+/**
+ * Whether the bind guard can answer for any id: 'inactive' without the links
+ * pack (it never forbids anything), 'unknown' while its index of pair records
+ * has not loaded (it forbids every id, failing closed), 'ready' once it can say
+ * which ids are referenced.
+ */
+export function bindGuardState({ packPresent, indexLoaded }) {
+  if (!packPresent) return 'inactive';
+  return indexLoaded ? 'ready' : 'unknown';
 }
 
 /**

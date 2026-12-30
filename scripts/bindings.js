@@ -4,7 +4,7 @@ import { SyncEngine } from './sync-engine.js';
 import { JournalSync } from './journal-sync.js';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, pullAllowed, mergeDuplicateRecord, pushRefusalRecord,
-  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed
+  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingIdsDroppedOnDelete
 } from './security-logic.js';
 
 // The sync flags a detached document loses: without its omni id it is an
@@ -36,6 +36,21 @@ export class Bindings {
 
   static registerBindGuard(fn) {
     this._guards.push(fn);
+  }
+
+  // Each guard may also say whether it can answer at all: fn() -> 'unknown'
+  // while it cannot (it then forbids every id), anything else otherwise.
+  static _guardStates = [];
+
+  static registerGuardState(fn) {
+    this._guardStates.push(fn);
+  }
+
+  /** Whether any registered guard cannot answer yet (a throwing one counts as unable). */
+  static _guardUnknown() {
+    return this._guardStates.some(fn => {
+      try { return fn() === 'unknown'; } catch { return true; }
+    });
   }
 
   /** Whether a registered guard forbids auto-binding `omniId`. Link flows and GM imports bind directly and never ask. */
@@ -142,6 +157,82 @@ export class Bindings {
     });
     this._writes = run.catch(err => console.error('Omnipresence | binding removal failed', err));
     return run;
+  }
+
+  /**
+   * GM only: drop several bindings in ONE write, through the same serialized
+   * queue. Ids that are not bound are ignored.
+   * @returns {Promise<number>} how many bindings were removed
+   */
+  static unbindMany(omniIds) {
+    if (!game.user.isGM || !omniIds?.length) return Promise.resolve(0);
+    let removed = 0;
+    const run = this._writes.then(async () => {
+      for (const id of omniIds) delete this._pending[id];
+      const all = { ...(game.settings.get('omnipresence', this.SETTING) ?? {}) };
+      for (const id of omniIds) {
+        if (id in all) { delete all[id]; removed += 1; }
+      }
+      if (removed) await game.settings.set('omnipresence', this.SETTING, all);
+      return removed;
+    });
+    this._writes = run.catch(err => console.error('Omnipresence | binding removal failed', err));
+    return run;
+  }
+
+  /** Whether a debounced or running push still holds `doc` (it would read the binding after the delete). */
+  static _pushPending(doc) {
+    const engine = doc.documentName === 'Actor' ? SyncEngine : doc.documentName === 'JournalEntry' ? JournalSync : null;
+    if (!engine) return false;
+    const omniId = doc.getFlag?.('omnipresence', 'id');
+    return !!engine._timers?.has(doc.id) || (!!omniId && !!engine._pushChains?.has(omniId));
+  }
+
+  /**
+   * Active GM, delete hooks (also for the module's own internal deletes): drop
+   * the binding that names exactly this deleted Actor, JournalEntry or Folder.
+   * Found by the binding's own type and id, never by the document's flag,
+   * which its owner could have rewritten.
+   *
+   * Call it only AFTER every handler of that delete has finished its
+   * authorization and pack work (success or failure): they read the binding.
+   * The binding stays (the login sweep removes it) when another document still
+   * carries the id, when a pair record references the id, and when a push of
+   * the deleted document is still pending or running. Unenrolling never comes
+   * through here: the document still exists and still owns its id.
+   */
+  static async dropBindingOf(doc) {
+    if (!doc || doc.pack || !SyncRegistry.isPusher()) return;
+    if (this._pushPending(doc)) return;
+    const self = { type: doc.documentName, id: doc.id };
+    // The carrier list is built at most once, and only if a binding names this document.
+    let carriers = null;
+    const ids = bindingIdsDroppedOnDelete({
+      bindings: this.getAll(), docType: doc.documentName, docId: doc.id,
+      keep: omniId => this._forbidsAutoBind(omniId),
+      otherCarrier: omniId => (carriers ??= this._carriers()).some(c => c.omniId === omniId && !(c.type === self.type && c.id === self.id))
+    });
+    await this.unbindMany(ids);
+  }
+
+  /**
+   * Active GM, at login (after the pending folder deletes are materialized):
+   * drop every binding whose document no longer exists in this world, in one
+   * write. Kept: a pair-referenced id, an id another document still carries
+   * (_recordStaleBindings lists it for "Keep this one"), a binding of a type
+   * that cannot be checked, and a binding whose document exists (even without
+   * the id: that case is listed too).
+   */
+  static async sweepDeletedBindings() {
+    if (!SyncRegistry.isPusher()) return 0;
+    const carried = new Set(this._carriers().map(c => c.omniId));
+    const ids = staleBindingIds(
+      this.getAll(), (type, id) => !!this._lookup(type, id),
+      omniId => this._forbidsAutoBind(omniId), omniId => carried.has(omniId)
+    );
+    const removed = await this.unbindMany(ids);
+    if (removed) console.info(`Omnipresence | removed ${removed} binding(s) of documents that no longer exist.`);
+    return removed;
   }
 
   /** Bind `doc` as the owner of its omni id here (a GM import, or a new enrollment's first push). */
@@ -311,11 +402,19 @@ export class Bindings {
    * set whose shared copy exists is SharedCopy-marked, so resolveDuplicates
    * never binds it — not even with one enrolled carrier. A set with no
    * shared copy follows the normal rule. Runs once per world: never after
-   * `bindingsBuilt`.
+   * `bindingsBuilt`. When the link index could not be read the guard forbids
+   * every id, so nothing it cannot check is bound; those ids are listed for
+   * "Keep this one" like any other, and the GM is told.
    * @returns {Promise<boolean>} true when it ran
    */
   static async build() {
     if (game.settings.get('omnipresence', this.BUILT)) return false;
+    // A guard that cannot answer forbids every id (fail closed), so nothing it
+    // cannot check is bound; the build still finishes and the binding rules apply.
+    if (this._guardUnknown()) {
+      console.warn('Omnipresence | the linked-characters index could not be read: the first bindings build binds no id it cannot check. Use "Keep this one" in the Omnipresence dashboard.');
+      ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.notifications.indexUnavailable'));
+    }
     const { bindings, duplicates } = buildBindings(this._carriers(), id => this._forbidsAutoBind(id));
     const existing = game.settings.get('omnipresence', this.SETTING) ?? {};
     const fresh = Object.fromEntries(Object.entries(bindings).filter(([k]) => !(k in existing)));
@@ -461,8 +560,8 @@ export class Bindings {
   }
 
   /**
-   * A binding whose bound document still exists but no longer carries the
-   * id, while other documents do: nobody can push the id, and the sweep
+   * A binding whose bound document is gone, or still exists but no longer
+   * carries the id, while other documents do: nobody can push the id, and the sweep
    * above must not pick a new owner. List it so "Keep this one" settles it.
    * Nothing is detached.
    */
@@ -473,9 +572,9 @@ export class Bindings {
       const doc = this._lookup(bound.type, bound.id);
       const others = carriers.filter(c => c.omniId === omniId && !(c.type === bound.type && c.id === bound.id));
       const boundCarriesId = doc?.getFlag('omnipresence', 'id') === omniId;
-      if (!doc || boundCarriesId || !others.length) continue;
+      if (boundCarriesId || !others.length) continue;
       withCopy ??= await this._sharedCopyIds();
-      const record = staleBindingRecord({ omniId, boundExists: true, boundCarriesId, others, copyExists: withCopy.has(omniId) });
+      const record = staleBindingRecord({ omniId, boundExists: !!doc, boundCarriesId, others, copyExists: withCopy.has(omniId) });
       if (record) await this._recordDuplicate(omniId, record);
     }
   }

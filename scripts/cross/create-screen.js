@@ -72,7 +72,8 @@ export class CreateScreen extends HandlebarsApplicationMixin(ApplicationV2) {
       subclasses: mark(subs, this.sel.subclass),
       origins: mark(o.origins, this.sel.origin),
       backgrounds: mark(o.backgrounds, this.sel.background),
-      ready: !!(this.sel.class && (this.sel.subclass || !this.usesSubclass) && this.sel.origin && this.sel.background)
+      unconfirmed: this.unconfirmed ?? '',
+      ready: !this.unconfirmed && !!(this.sel.class && (this.sel.subclass || !this.usesSubclass) && this.sel.origin && this.sel.background)
     };
   }
 
@@ -87,6 +88,7 @@ export class CreateScreen extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static async _onCreate() {
+    if (this.unconfirmed) return;   // one character per pending record: reopen the list first
     const o = this.pickOptions;
     const sel = this.sel;
     const pick = (list, uuid) => list.find(i => i.uuid === uuid);
@@ -106,7 +108,14 @@ export class CreateScreen extends HandlebarsApplicationMixin(ApplicationV2) {
       this.onDone?.();
     } catch (err) {
       console.error('Omnipresence | creating the linked character failed', err);
+      // The message is escaped exactly once, here (the engine passes names through raw).
       ui.notifications.error(safeText(err.message));
+      if (err?.omniUnconfirmed) {
+        // The link may or may not have been saved: no second Create from this
+        // window. It stays open with the message; closing it is always possible.
+        this.unconfirmed = err.message;
+        this.render();
+      }
       return;
     }
     this.close();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, boundOmniToLocal, validateFolderRemoval,
   judgePendingRemoveClaim, pullAllowed, mergeDuplicateRecord, pushRefusalRecord, markUpgradeDuplicates,
-  duplicateHints, staleBindingRecord, pendingDeleteAllowed
+  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete, bindingIdsDroppedOnDelete
 } from '../scripts/security-logic.js';
 
 // --- Login pull rule (cross-world first-push race) --------------------------
@@ -202,8 +202,17 @@ test('staleBindingRecord: bound document lost the id while others carry it → a
     [{ type: 'Actor', id: 'b' }]);
   // Nothing to record: the bound document still carries it, is gone, or nobody else carries it.
   assert.equal(staleBindingRecord({ omniId: 'X', boundExists: true, boundCarriesId: true, others, copyExists: true }), null);
-  assert.equal(staleBindingRecord({ omniId: 'X', boundExists: false, boundCarriesId: false, others, copyExists: true }), null);
   assert.equal(staleBindingRecord({ omniId: 'X', boundExists: true, boundCarriesId: false, others: [], copyExists: true }), null);
+  assert.equal(staleBindingRecord({ omniId: 'X', boundExists: true, boundCarriesId: false, others: [], copyExists: true }), null);
+});
+
+test('staleBindingRecord: a binding whose document is gone while others carry the id is listed, always SharedCopy-marked so it is never bound automatically', () => {
+  const others = [{ type: 'Actor', id: 'b' }];
+  for (const copyExists of [true, false]) {
+    assert.deepEqual(staleBindingRecord({ omniId: 'X', boundExists: false, boundCarriesId: false, others, copyExists }),
+      [{ type: 'Actor', id: 'b' }, { type: 'SharedCopy', id: 'X' }]);
+  }
+  assert.equal(staleBindingRecord({ omniId: 'X', boundExists: false, boundCarriesId: false, others: [], copyExists: true }), null);
 });
 
 test('pendingDeleteAllowed: refused while the id\'s bound local document still exists', () => {
@@ -370,4 +379,82 @@ test('pushRefusalRecord: a forbidden refusal is listed for the GM even with no s
   const input = { omniId: 'ref', bound: false, copyExists: false, doc: { type: 'Actor', id: 'a1' }, others: [] };
   assert.equal(pushRefusalRecord(input), null);                                     // unchanged
   assert.deepEqual(pushRefusalRecord({ ...input, forbidden: true }), [{ type: 'Actor', id: 'a1' }]);
+});
+
+// --- Binding garbage collection (op-5li) -------------------------------------
+
+test('staleBindingIds: a binding whose document is gone is listed, a present one is kept', () => {
+  const bindings = { gone: { type: 'Actor', id: 'a1' }, here: { type: 'Actor', id: 'a2' }, jgone: { type: 'JournalEntry', id: 'j1' }, fgone: { type: 'Folder', id: 'f1' } };
+  const exists = (type, id) => id === 'a2';
+  assert.deepEqual(staleBindingIds(bindings, exists).sort(), ['fgone', 'gone', 'jgone']);
+});
+
+test('staleBindingIds: a binding of an unknown type is never listed (it cannot be checked)', () => {
+  const bindings = { odd: { type: 'Scene', id: 's1' }, malformed: null, noId: { type: 'Actor' } };
+  assert.deepEqual(staleBindingIds(bindings, () => false), []);
+});
+
+test('staleBindingIds: empty and undefined input list nothing', () => {
+  assert.deepEqual(staleBindingIds({}, () => false), []);
+  assert.deepEqual(staleBindingIds(undefined, () => false), []);
+  assert.deepEqual(staleBindingIds(null, undefined), []);
+});
+
+test('staleBindingIds: ids the keep predicate names (pair-referenced) are never listed', () => {
+  const bindings = { ref: { type: 'Actor', id: 'a1' }, plain: { type: 'Actor', id: 'a2' } };
+  assert.deepEqual(staleBindingIds(bindings, () => false, id => id === 'ref'), ['plain']);
+});
+
+test('staleBindingIds: a throwing predicate keeps the binding', () => {
+  const bindings = { x: { type: 'Actor', id: 'a1' } };
+  assert.deepEqual(staleBindingIds(bindings, () => { throw new Error('boom'); }), []);
+});
+
+test('bindingDroppedOnDelete: only a binding that names exactly the deleted document, and not a kept id', () => {
+  const b = { type: 'Actor', id: 'a1' };
+  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1' }), true);
+  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a2' }), false);      // bound to another document
+  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'JournalEntry', docId: 'a1' }), false);
+  assert.equal(bindingDroppedOnDelete({ binding: null, docType: 'Actor', docId: 'a1' }), false);
+  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', keep: true }), false); // pair-referenced
+  assert.equal(bindingDroppedOnDelete({ binding: { type: 'Scene', id: 'a1' }, docType: 'Scene', docId: 'a1' }), false);
+});
+
+test('binding removal (op-5li follow-up): gone + no other carrier is dropped; another carrier, a pair reference, or a present document keeps it', () => {
+  const bindings = { x: { type: 'Actor', id: 'a1' } };
+  const gone = () => false;
+  const present = () => true;
+  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => false), ['x']);        // gone, nobody else carries it
+  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => true), []);            // another document carries the id
+  assert.deepEqual(staleBindingIds(bindings, gone, () => true, () => false), []);            // pair-referenced
+  assert.deepEqual(staleBindingIds(bindings, present, () => false, () => false), []);        // document still there
+  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => { throw new Error('x'); }), []); // cannot tell: keep
+});
+
+test('bindingDroppedOnDelete: another carrier of the id keeps the binding', () => {
+  const b = { type: 'Actor', id: 'a1' };
+  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', otherCarrier: false }), true);
+  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', otherCarrier: true }), false);
+});
+
+test('bindingIdsDroppedOnDelete: only bindings that name the deleted document are looked at (predicates are not called for the rest)', () => {
+  const bindings = {};
+  for (let i = 0; i < 300; i++) bindings[`o${i}`] = { type: 'Actor', id: `a${i}` };
+  bindings.mine = { type: 'Actor', id: 'gone' };
+  bindings.sameIdOtherType = { type: 'JournalEntry', id: 'gone' };
+  let keepCalls = 0; let carriedCalls = 0;
+  const out = bindingIdsDroppedOnDelete({
+    bindings, docType: 'Actor', docId: 'gone',
+    keep: () => { keepCalls++; return false; }, otherCarrier: () => { carriedCalls++; return false; }
+  });
+  assert.deepEqual(out, ['mine']);
+  assert.deepEqual([keepCalls, carriedCalls], [1, 1]);
+  // Nothing points at it: no predicate is consulted at all.
+  keepCalls = 0; carriedCalls = 0;
+  assert.deepEqual(bindingIdsDroppedOnDelete({ bindings, docType: 'Actor', docId: 'nope', keep: () => { keepCalls++; return false; }, otherCarrier: () => { carriedCalls++; return false; } }), []);
+  assert.deepEqual([keepCalls, carriedCalls], [0, 0]);
+  // The decision is unchanged: a pair reference or another carrier keeps it; empty input is fine.
+  assert.deepEqual(bindingIdsDroppedOnDelete({ bindings, docType: 'Actor', docId: 'gone', keep: () => true, otherCarrier: () => false }), []);
+  assert.deepEqual(bindingIdsDroppedOnDelete({ bindings, docType: 'Actor', docId: 'gone', keep: () => false, otherCarrier: () => true }), []);
+  assert.deepEqual(bindingIdsDroppedOnDelete({ bindings: undefined, docType: 'Actor', docId: 'x', keep: () => false, otherCarrier: () => false }), []);
 });
