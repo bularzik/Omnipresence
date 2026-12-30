@@ -759,7 +759,7 @@ test('awayCreationOutcome: a save that threw whose re-read also failed is unknow
 });
 
 // ---------------------------------------------------------------- bind guard
-import { forbidsAutoBind, bindGuardState } from '../scripts/cross/cross-logic.js';
+import { forbidsAutoBind, bindGuardState, rememberPicks } from '../scripts/cross/cross-logic.js';
 
 test('forbidsAutoBind: referenced ids only, failing closed while the index has not loaded', () => {
   assert.equal(forbidsAutoBind({ available: false, indexLoaded: false, referenced: false }), false);   // v13 / unsupported: inert
@@ -1202,4 +1202,29 @@ test('bindGuardState: inactive where the feature is off, unknown until the index
   assert.equal(bindGuardState({ available: false, indexLoaded: true }), 'inactive');
   assert.equal(bindGuardState({ available: true, indexLoaded: false }), 'unknown');     // the index failed to load
   assert.equal(bindGuardState({ available: true, indexLoaded: true }), 'ready');
+});
+
+// ---------------------------------------------------------------- remembered picks on a pending record (op-u5m)
+
+test('rememberPicks: writes the GM\'s picks onto a pending record and touches nothing else', () => {
+  const rec = { pairId: 'p', status: 'pending', plan: { level: 3, scores: { a: 1 }, excludedItemIds: ['x'] }, sides: { home: { omniId: 'h' }, away: { omniId: null } } };
+  const before = structuredClone(rec);
+  const out = rememberPicks(rec, { className: 'Wizard', subclassName: 'School of Fire', origin: 'Elf', background: 'Sage', uuids: { class: 'Compendium.a' } });
+  assert.deepEqual(out.plan.picks, { className: 'Wizard', subclassName: 'School of Fire', origin: 'Elf', background: 'Sage' });
+  const { picks, ...planRest } = out.plan;
+  assert.deepEqual({ ...out, plan: planRest }, before);
+  assert.deepEqual(rec, before);                                         // the input is not mutated
+});
+
+test('rememberPicks: never writes onto a record that is no longer pending, or onto nothing', () => {
+  const picks = { className: 'Wizard', subclassName: 'X', origin: 'Elf', background: 'Sage' };
+  assert.equal(rememberPicks({ status: 'linked', plan: {} }, picks), null);
+  assert.equal(rememberPicks(null, picks), null);
+  assert.equal(rememberPicks({ status: 'pending', plan: {} }, null), null);
+});
+
+test('rememberPicks: keeps only named picks and overwrites older remembered ones', () => {
+  const rec = { status: 'pending', plan: { picks: { className: 'Old', subclassName: 'Old', origin: 'Old', background: 'Old' } } };
+  const out = rememberPicks(rec, { className: 'Rogue', subclassName: null, origin: '', background: 'Noble' });
+  assert.deepEqual(out.plan.picks, { className: 'Rogue', background: 'Noble' });
 });

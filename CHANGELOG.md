@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A failed "Create linked character" now remembers your picks.** When creating
+  the character failed before the link was saved, the class, subclass, ancestry
+  and community you chose are kept on the pending character, so the create
+  screen starts on them again (including the subclass) when you retry.
 - **The pending-characters button no longer flickers away** while the linked
   characters list refreshes.
 - **The crossing screen no longer keeps an old suggested value as if you had

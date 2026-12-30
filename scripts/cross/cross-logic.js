@@ -611,6 +611,24 @@ export function forbidsAutoBind({ available, indexLoaded, referenced }) {
 }
 
 /**
+ * The pending record with the GM's picks remembered on it (plan.picks), so the
+ * create screen preselects them when createAway failed before the link was
+ * saved. Names only, and only the ones that were actually picked. Returns null
+ * when the record is no longer pending (never write picks onto a linked or
+ * missing record); everything else on the record is left as it is.
+ */
+export function rememberPicks(record, picks) {
+  if (!record || record.status !== 'pending' || !picks) return null;
+  const r = clone(record);
+  const kept = {};
+  for (const field of ['className', 'subclassName', 'origin', 'background']) {
+    if (typeof picks[field] === 'string' && picks[field]) kept[field] = picks[field];
+  }
+  r.plan = { ...(r.plan ?? {}), picks: kept };
+  return r;
+}
+
+/**
  * Whether the bind guard can answer for any id: 'inactive' where the feature
  * is off (it never forbids anything), 'unknown' while its index of pair
  * records has not loaded (it forbids every id, failing closed), 'ready' once

@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, bindGuardState, buildCrossingRows, applyCrossingToRecord, planLevelGrant, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, bindGuardState, buildCrossingRows, applyCrossingToRecord, planLevelGrant, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart, rememberPicks } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -503,6 +503,7 @@ export class CrossEngine {
       if (err?.omniUnconfirmed) throw err;   // kept on purpose; the screen shows the message and stays open
       await this._discardAway(actor, boundId);
       console.error('Omnipresence | creating the linked character failed', err);
+      await this._rememberPicks(fresh.pairId, picks);
       // The record was never changed, so it is still pending and the screen can retry.
       throw new Error(game.i18n.format('OMNIPRESENCE.cross.create.failed', { reason: err.message }), { cause: err });
     }
@@ -529,6 +530,24 @@ export class CrossEngine {
       } catch (err) {
         console.error('Omnipresence | could not drop the binding of the removed character', err);
       }
+    }
+  }
+
+  /**
+   * The link was not saved and the partly built character is gone: keep the
+   * GM's picks on the still-pending record so the create screen preselects them
+   * on retry. Inside the serialized write, re-reading the record first; never
+   * written onto a record that is no longer pending, and never allowed to mask
+   * the failure being reported.
+   */
+  static async _rememberPicks(pairId, picks) {
+    try {
+      await this._enqueue(async () => {
+        const next = rememberPicks(await LinkStore.get(pairId), picks);
+        if (next) await LinkStore.save(next);
+      });
+    } catch (err) {
+      console.error('Omnipresence | could not remember the picks on the pending record', err);
     }
   }
 
