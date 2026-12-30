@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is added to gp; a loss is taken from gp first, then from platinum, electrum,
   silver and copper in that order, with change given back in gp. The purse
   never goes below zero.
+- Linked characters: Unlink now says what happened. If the actor is no longer
+  the bound side of its pair it explains that nothing was unlinked, instead of
+  reporting success.
 
 ## [0.10.2] - 2026-11-29
 

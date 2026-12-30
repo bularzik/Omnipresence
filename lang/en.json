@@ -207,6 +207,7 @@
   "OMNIPRESENCE.cross.unlink.title": "Unlink from other system",
   "OMNIPRESENCE.cross.unlink.body": "Both characters stay exactly as they are; only the link between them is removed.",
   "OMNIPRESENCE.cross.unlink.done": "Unlinked.",
+  "OMNIPRESENCE.cross.unlink.notBound": "This actor is not the linked character for this pair. Unlink from the linked actor, or from the other world.",
   "OMNIPRESENCE.cross.badge.pending": "Waiting to be created in {system}",
   "OMNIPRESENCE.cross.badge.linked": "Linked: {system} · {world}",
   "OMNIPRESENCE.cross.badge.storyHere": "Story is here",

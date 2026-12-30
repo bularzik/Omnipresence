@@ -766,13 +766,19 @@ export class CrossEngine {
     return game.user.isGM && this.available() && this.linkIndex.has(actor?.getFlag('omnipresence', 'id'));
   }
 
-  /** Remove the pair record. Both actors and every stand-in tag stay as they are. */
+  /**
+   * Remove the pair record. Both actors and every stand-in tag stay as they are.
+   * Strict on purpose: only the actor that is the bound side of its pair can
+   * unlink it, never one that merely carries a matching id (a forged id must
+   * not remove someone else's pair). Returns { unlinked, reason }, where reason
+   * is 'unlinked' or 'notBound'.
+   */
   static async unlink(actor) {
     if (!game.user.isGM) throw new Error('Only a GM can unlink.');
     const found = await this.recordFor(actor);
-    if (!found) return false;
+    if (!found) return { unlinked: false, reason: 'notBound' };
     await this._enqueue(() => LinkStore.remove(found.record.pairId));
     await this.refreshIndex();
-    return true;
+    return { unlinked: true, reason: 'unlinked' };
   }
 }
