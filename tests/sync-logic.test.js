@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest, isPickerResult, splitFolderFlagsForImport } from '../scripts/sync-logic.js';
+import { decideSyncAction, stripWorldLocalFields, stripMacroLocalFields, withLocalStats, diffEmbedded, resolveOwningActor, resolveOwningJournal, requiredModulesForJournal, worldLocalMediaPaths, deriveConflictState, isEnrolledFrom, UUID_PATTERN, canonicalizeLinks, localizeLinks, capturePinPayload, localizePins, decideOnboarding, isSelected, filterCandidates, findSyncedRootId, collectFolderTree, diffFolderTree, classifyMembership, resolveTombstoneAction, forgetFolderSelection, upgradeFolderSelection, sharedFolderRows, isGateUser, portableFolderFlags, mergeFolderFlags, resolveFolderFlags, shouldImportFor, findUnsyncedLookalike, mergeForeignFlags, keepLocalLinkFlags, resolveMerge, isValidMergeRequest, isPickerResult, splitFolderFlagsForImport, runChained } from '../scripts/sync-logic.js';
 
 const T0 = '2026-06-14T10:00:00.000Z';
 const T1 = '2026-06-14T11:00:00.000Z';
@@ -1155,4 +1155,38 @@ test('splitFolderFlagsForImport: does not mutate or alias its input', () => {
   const { deferred } = splitFolderFlagsForImport(flags, { id: 'R' });
   deferred.m.a.b = 2;
   assert.equal(flags.m.a.b, 1);
+});
+
+// --- per-id push chains (op-5cc) --------------------------------------------
+
+test('runChained: tasks for one key run one after another, in call order', async () => {
+  const chains = new Map();
+  const log = [];
+  const task = (name, ms) => async () => { log.push(`start ${name}`); await new Promise(r => setTimeout(r, ms)); log.push(`end ${name}`); return name; };
+  const results = await Promise.all([
+    runChained(chains, 'k', task('a', 20)), runChained(chains, 'k', task('b', 1)), runChained(chains, 'k', task('c', 1))
+  ]);
+  assert.deepEqual(results, ['a', 'b', 'c']);
+  assert.deepEqual(log, ['start a', 'end a', 'start b', 'end b', 'start c', 'end c']);
+});
+test('runChained: different keys do not wait for each other', async () => {
+  const chains = new Map();
+  const log = [];
+  const slow = runChained(chains, 'k1', async () => { await new Promise(r => setTimeout(r, 30)); log.push('slow'); });
+  await runChained(chains, 'k2', async () => { log.push('fast'); });
+  await slow;
+  assert.deepEqual(log, ['fast', 'slow']);
+});
+test('runChained: a failed task rejects its own caller only and the chain continues', async () => {
+  const chains = new Map();
+  const first = runChained(chains, 'k', async () => { throw new Error('boom'); });
+  const second = runChained(chains, 'k', async () => 'ok');
+  await assert.rejects(first, /boom/);
+  assert.equal(await second, 'ok');
+});
+test('runChained: the map is emptied when the chain drains', async () => {
+  const chains = new Map();
+  await Promise.all([runChained(chains, 'k', async () => 1), runChained(chains, 'k', async () => 2)]);
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(chains.size, 0);
 });

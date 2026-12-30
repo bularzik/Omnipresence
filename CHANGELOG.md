@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Overlapping pushes of a new character could create two shared copies.**
+  Pushes of one character now run one after another, as journal pushes already
+  did (reproduced on Foundry 14: three simultaneous pushes of a never-pushed
+  actor created three copies).
 - **Importing a Campaign Companion campaign no longer adds an extra Notes
   journal.** A synced folder is now created without other modules' flags, its
   journals are imported, and only then are those flags applied, so a module

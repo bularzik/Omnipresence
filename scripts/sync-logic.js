@@ -871,3 +871,23 @@ export function splitFolderFlagsForImport(localizedFlags, omnipresenceScope) {
     deferred: Object.keys(others).length ? others : null
   };
 }
+
+/**
+ * Run `task` after every earlier task queued under `key`, so work on one
+ * document (a push that checks for a shared copy and then creates it) never
+ * overlaps itself. `chains` is the caller's key → tail-promise map. A failed
+ * task rejects its own caller only; the queue carries on. The key is removed
+ * once its chain drains.
+ * @template T
+ * @param {Map<string, Promise>} chains
+ * @param {string} key
+ * @param {() => Promise<T>} task
+ * @returns {Promise<T>}
+ */
+export function runChained(chains, key, task) {
+  const prev = chains.get(key) ?? Promise.resolve();
+  const run = prev.catch(() => {}).then(task);
+  chains.set(key, run);
+  run.finally(() => { if (chains.get(key) === run) chains.delete(key); }).catch(() => {});
+  return run;
+}
