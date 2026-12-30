@@ -375,11 +375,12 @@ export class CrossEngine {
     if (!game.user.isGM) throw new Error('Only a GM can decline a linked character.');
     const outcome = await this._enqueue(async () => {
       const decision = pendingDeclineOutcome(await LinkStore.get(pairId));
-      if (decision === 'remove') await LinkStore.remove(pairId);
-      return decision;
+      if (decision !== 'remove') return decision;
+      await LinkStore.remove(pairId);
+      return 'removed';
     });
     await this.refreshIndex();
-    return outcome === 'remove' ? 'removed' : outcome;
+    return outcome;
   }
 
   /** The user whose name matches the home character's owner, if this world has one. */
