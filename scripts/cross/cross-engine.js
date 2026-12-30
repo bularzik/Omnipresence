@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, planLevelGrant, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -16,6 +16,7 @@ const PUBLISH_DEBOUNCE_MS = 2000;
  */
 export class CrossEngine {
   static OVERRIDES_SETTING = 'crossPickOverrides';
+  static LEVEL_RULE_SETTING = 'crossLevelRule';
 
   /** omniId -> { pairId, side, status } for this world's actors, kept for synchronous menu conditions. */
   static linkIndex = new Map();
@@ -37,6 +38,28 @@ export class CrossEngine {
     game.settings.register('omnipresence', this.OVERRIDES_SETTING, {
       name: 'Cross-system pick overrides', scope: 'world', config: false, type: Object, default: {}
     });
+    // How many levels a crossing suggests. World scope, so only a GM can change it;
+    // shown only where the feature can run (the links pack is checked later, in available()).
+    if ((game.release?.generation ?? 0) >= 14 && isCrossSupported(game.system.id)) {
+      game.settings.register('omnipresence', this.LEVEL_RULE_SETTING, {
+        name: 'OMNIPRESENCE.settings.crossLevelRule.name',
+        hint: 'OMNIPRESENCE.settings.crossLevelRule.hint',
+        scope: 'world', config: true, type: String, default: 'target',
+        choices: {
+          target: 'OMNIPRESENCE.settings.crossLevelRule.target',
+          perLevel: 'OMNIPRESENCE.settings.crossLevelRule.perLevel'
+        }
+      });
+    }
+  }
+
+  /** The level suggestion rule this world's crossings use: 'target' (default) or 'perLevel'. */
+  static levelRule() {
+    try {
+      return game.settings.get('omnipresence', this.LEVEL_RULE_SETTING) === 'perLevel' ? 'perLevel' : 'target';
+    } catch {
+      return 'target';
+    }
   }
 
   /** The feature is a silent no-op unless the system is supported, the links pack exists and this is Foundry 14+. */
@@ -296,6 +319,8 @@ export class CrossEngine {
   static async startLink(actor, { awaySystem, excludedItemIds = [], scores } = {}) {
     if (!game.user.isGM) throw new Error('Only a GM can link characters.');
     if (!this.available()) throw new Error('Cross-system links are not available here.');
+    // Only a player character can be linked (the link screen already filters; this keeps the engine honest).
+    if (actor?.type !== 'character') throw new Error(game.i18n.format('OMNIPRESENCE.cross.link.notCharacter', { name: actor?.name }));
     const rules = getPairRules(game.system.id, awaySystem);
     if (!rules) throw new Error(`No rules for ${game.system.id} and ${awaySystem}.`);
 
@@ -400,6 +425,11 @@ export class CrossEngine {
     const fresh = await LinkStore.get(record.pairId);
     if (!fresh || fresh.status !== 'pending') {
       ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.claimed'));
+      return null;
+    }
+    // The away side must be a character for THIS world's system: the links pack is shared by every system.
+    if (fresh.sides?.away?.system !== game.system.id) {
+      ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.wrongSystem'));
       return null;
     }
     const applier = getApplier(game.system.id);
@@ -528,7 +558,7 @@ export class CrossEngine {
     if (await this._inSyncConflict(actor)) return { record, from, rows: [], stale: false, blocked: true };
     const rules = getPairRules(record.sides.home.system, record.sides.away.system);
     const destSnapshot = extractSnapshot(game.system.id, actor.toObject());
-    const { rows, stale } = buildCrossingRows({ record, from, destSnapshot, rules });
+    const { rows, stale } = buildCrossingRows({ record, from, destSnapshot, rules, rule: this.levelRule() });
     return { record, from, rows, stale, blocked: false };
   }
 
@@ -563,7 +593,8 @@ export class CrossEngine {
     const from = this._other(to);
     if (await this._inSyncConflict(actor)) throw new Error('Resolve the sync conflict first.');
     const rules = getPairRules(record.sides.home.system, record.sides.away.system);
-    const { rows } = buildCrossingRows({ record, from, destSnapshot: extractSnapshot(game.system.id, actor.toObject()), rules });
+    const rule = this.levelRule();
+    const { rows } = buildCrossingRows({ record, from, destSnapshot: extractSnapshot(game.system.id, actor.toObject()), rules, rule });
     const byId = new Map(rows.map(r => [r.id, r]));
     const applier = getApplier(game.system.id);
     const source = record.sides[from].snapshot;
@@ -577,7 +608,6 @@ export class CrossEngine {
     const skipped = [];
     const skippedIds = [];
     let failure = null;
-    let credited = record.sides[to].creditedLevel ?? 0;
 
     for (const id of ticked) {
       const row = byId.get(id);
@@ -586,8 +616,9 @@ export class CrossEngine {
         switch (row.kind) {
           case 'level': {
             const levels = Math.max(0, Math.round(num(id, row.suggested)));
-            if (levels > 0) await applier.grantLevels(actor, credited + levels);
-            credited += levels;
+            // The pure plan decides the grant target (never credited + levels here).
+            const plan = planLevelGrant({ record, from, row, value: levels, destLevel: destSnapshotBefore.level, rule });
+            if (plan.granted > 0) await applier.grantLevels(actor, plan.toCredited);
             applied.push({ rowId: id, value: levels });
             break;
           }
@@ -637,7 +668,7 @@ export class CrossEngine {
       const latest = (await LinkStore.get(record.pairId)) ?? record;
       const next = applyCrossingToRecord({
         record: latest, from, rows, applied, dismissed: dismissIds, destSnapshotBefore, destSnapshotAfter,
-        complete: complete && !failure, now: new Date().toISOString()
+        complete: complete && !failure, now: new Date().toISOString(), rule
       });
       await LinkStore.save(next);
     });
@@ -742,13 +773,19 @@ export class CrossEngine {
     return game.user.isGM && this.available() && this.linkIndex.has(actor?.getFlag('omnipresence', 'id'));
   }
 
-  /** Remove the pair record. Both actors and every stand-in tag stay as they are. */
+  /**
+   * Remove the pair record. Both actors and every stand-in tag stay as they are.
+   * Strict on purpose: only the actor that is the bound side of its pair can
+   * unlink it, never one that merely carries a matching id (a forged id must
+   * not remove someone else's pair). Returns { unlinked, reason }, where reason
+   * is 'unlinked' or 'notBound'.
+   */
   static async unlink(actor) {
     if (!game.user.isGM) throw new Error('Only a GM can unlink.');
     const found = await this.recordFor(actor);
-    if (!found) return false;
+    if (!found) return { unlinked: false, reason: 'notBound' };
     await this._enqueue(() => LinkStore.remove(found.record.pairId));
     await this.refreshIndex();
-    return true;
+    return { unlinked: true, reason: 'unlinked' };
   }
 }

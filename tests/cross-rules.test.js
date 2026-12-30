@@ -50,3 +50,8 @@ test('registry', () => {
   assert.deepEqual(destinationsFor('pf2e'), []);
   assert.equal(getPairRules('dnd5e', 'daggerheart'), rules);
 });
+
+test('level ratio: source levels per destination level, in each direction', () => {
+  assert.equal(rules.levelRatio('dnd5e'), 2);          // two dnd5e levels are one Daggerheart level
+  assert.equal(rules.levelRatio('daggerheart'), 0.5);  // one Daggerheart level is two dnd5e levels
+});

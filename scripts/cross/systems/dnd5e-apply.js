@@ -8,7 +8,7 @@
  * module never runs or emulates dnd5e's advancement flow, and adds no
  * subclass: dnd5e hands that out through the class's own level-up.
  */
-import { toGp, fromGp } from './dnd5e.js';
+import { fromGp, adjustPurse } from './dnd5e.js';
 import { safeText } from '../cross-logic.js';
 
 const STAND_IN_TYPES = { weapon: 'weapon', armor: 'equipment', consumable: 'consumable', loot: 'loot' };
@@ -168,7 +168,7 @@ export default {
   },
 
   async adjustCurrency(actor, deltaGp) {
-    const next = Math.max(0, toGp(actor.toObject()) + deltaGp);
-    await actor.update({ 'system.currency': { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0, ...fromGp(next) } });
+    // Keep the player's coins: a gain goes to gp, a loss is taken from gp first.
+    await actor.update({ 'system.currency': adjustPurse(actor.system.currency, deltaGp) });
   }
 };

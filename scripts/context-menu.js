@@ -140,8 +140,9 @@ export function registerContextMenu(entryOptions) {
           rejectClose: false
         });
         if (!yes) return;
-        await CrossEngine.unlink(actor);
-        ui.notifications.info(game.i18n.localize('OMNIPRESENCE.cross.unlink.done'));
+        const { unlinked } = await CrossEngine.unlink(actor);
+        if (unlinked) ui.notifications.info(game.i18n.localize('OMNIPRESENCE.cross.unlink.done'));
+        else ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.unlink.notBound'));
       }
     })
   );

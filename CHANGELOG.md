@@ -22,6 +22,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Omnipresence — Linked Characters" pack (restart the server once after
   updating), a "Swap for a real item" action on stand-in items, an unlink
   action and a sheet badge.
+- **Setting: how many levels a crossing suggests (linked characters).** A GM
+  setting, "Linked characters: level suggestion", chooses between *Match the
+  converted level* (the default, as before) and *Per level gained* (each
+  Daggerheart level is worth 2 dnd5e levels, 2 dnd5e levels are worth 1
+  Daggerheart level, rounded down, and a leftover dnd5e level carries over to
+  the next crossing). The number on each row can still be changed.
+- Linked characters: a gain is no longer filed under "From owed level-ups"
+  just because a new analogue's baseline level lags its credited level, and an
+  owed gain the GM left unticked now stays owed instead of coming back ticked
+  once its level row is applied. The pair record keeps the level last seen and
+  the gains filed as owed; older records are read as before, with no migration.
+- Linked characters: a currency crossing into a dnd5e character no longer
+  rewrites the purse as gold (3 pp, 12 gp, 40 sp used to become 46 gp). A gain
+  is added to gp; a loss is taken from gp first, then from platinum, electrum,
+  silver and copper in that order, with change given back in gp. The purse
+  never goes below zero.
+- Linked characters: Unlink now says what happened. If the actor is no longer
+  the bound side of its pair it explains that nothing was unlinked, instead of
+  reporting success.
+- Linked characters: creating the other character is refused unless the pending
+  record is for this world's game system, and linking is refused for anything
+  but a player character. Each refusal shows a notice and writes nothing.
+- Linked characters: the crossing screen attached a new change listener on
+  every render; it now attaches one.
 
 ### Fixed
 - **Overlapping pushes of a new character could create two shared copies.**

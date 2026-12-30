@@ -156,3 +156,43 @@ test('dnd5e: an identified item (or one with no flag) is unchanged', () => {
   ] }));
   assert.deepEqual(s.items.map(i => [i.name, i.description]), [['Dagger', 'A dagger.'], ['Club', 'A club.']]);
 });
+
+// --- dnd5e purse keeps its coins (op-00h) ------------------------------------
+
+const purse = (o = {}) => ({ pp: 0, gp: 0, ep: 0, sp: 0, cp: 0, ...o });
+
+test('dnd5e purse: a gain goes to gp only and leaves the other coins alone', () => {
+  assert.deepEqual(dnd5e.adjustPurse(purse({ pp: 3, gp: 12, sp: 40 }), 50), purse({ pp: 3, gp: 62, sp: 40 }));
+});
+
+test('dnd5e purse: a loss within gp is taken from gp only', () => {
+  assert.deepEqual(dnd5e.adjustPurse(purse({ pp: 3, gp: 12, sp: 40 }), -10), purse({ pp: 3, gp: 2, sp: 40 }));
+});
+
+test('dnd5e purse: a loss that spills past gp is taken from platinum first, with change in gp', () => {
+  // 2 gp + 3 pp, lose 5: gp empties, 3 more gp are owed, one pp (10 gp) is spent, 7 gp change.
+  assert.deepEqual(dnd5e.adjustPurse(purse({ pp: 3, gp: 2 }), -5), purse({ pp: 2, gp: 7 }));
+});
+
+test('dnd5e purse: the spill continues through electrum, silver and copper in order of value', () => {
+  assert.deepEqual(dnd5e.adjustPurse(purse({ gp: 1, ep: 10, sp: 40, cp: 100 }), -3), purse({ ep: 6, sp: 40, cp: 100 }));
+  assert.deepEqual(dnd5e.adjustPurse(purse({ sp: 40, cp: 100 }), -3), purse({ sp: 10, cp: 100 }));
+  assert.deepEqual(dnd5e.adjustPurse(purse({ cp: 500 }), -3), purse({ cp: 200 }));
+});
+
+test('dnd5e purse: a loss larger than the whole purse leaves it empty, never negative', () => {
+  assert.deepEqual(dnd5e.adjustPurse(purse({ pp: 1, gp: 2, ep: 1, sp: 5, cp: 5 }), -1000), purse());
+});
+
+test('dnd5e purse: no change, fractions and bad input behave', () => {
+  assert.deepEqual(dnd5e.adjustPurse(purse({ pp: 1, gp: 2 }), 0), purse({ pp: 1, gp: 2 }));
+  assert.deepEqual(dnd5e.adjustPurse(purse({ gp: 5 }), 2.4), purse({ gp: 7 }));
+  assert.deepEqual(dnd5e.adjustPurse(undefined, 5), purse({ gp: 5 }));
+  assert.deepEqual(dnd5e.adjustPurse(purse({ gp: 5 }), NaN), purse({ gp: 5 }));
+});
+
+test('dnd5e purse: the gp value of the purse falls by exactly the loss when it can be met', () => {
+  const before = purse({ pp: 3, gp: 2, ep: 4, sp: 7, cp: 9 });
+  const after = dnd5e.adjustPurse(before, -25);
+  assert.equal(dnd5e.toGp({ system: { currency: before } }) - dnd5e.toGp({ system: { currency: after } }), 25);
+});

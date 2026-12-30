@@ -2,6 +2,9 @@
 const TRAITS = ['agility', 'strength', 'finesse', 'instinct', 'presence', 'knowledge'];
 const KINDS = new Set(['weapon', 'armor', 'consumable', 'loot']);
 
+/** Highest Daggerheart character level. */
+export const MAX_LEVEL = 10;
+
 export function toGp(actor) {
   const g = actor?.system?.gold ?? {};
   const n = k => Number(g[k]) || 0;

@@ -59,8 +59,12 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
         const side = key => game.i18n.localize(`OMNIPRESENCE.cross.crossing.side${key === 'home' ? 'Home' : 'Away'}`);
         const to = from === 'home' ? 'away' : 'home';
         out.levelText = game.i18n.format('OMNIPRESENCE.cross.crossing.levelLine', {
-          from: side(from), gain: row.sourceLevel - row.creditedLevel, was: row.creditedLevel, now: row.sourceLevel
+          from: side(from), gain: row.gain ?? Math.max(0, row.sourceLevel - row.creditedLevel),
+          was: Math.min(row.creditedLevel, row.sourceLevel), now: row.sourceLevel
         });
+        if (row.carry > 0) {
+          out.levelText += ' ' + game.i18n.format('OMNIPRESENCE.cross.crossing.levelCarry', { carry: row.carry, from: side(from) });
+        }
         if (row.destGain > 0) {
           out.levelAlso = game.i18n.format('OMNIPRESENCE.cross.crossing.levelAlso', { to: side(to), destGain: row.destGain });
         }
@@ -88,7 +92,11 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _onRender(context, options) {
     super._onRender?.(context, options);
-    this.element.addEventListener('change', () => this._refreshCount());
+    // The window element survives re-renders, so attach once (a listener per render piled up).
+    if (this._countListenerOn !== this.element) {
+      this.element.addEventListener('change', () => this._refreshCount());
+      this._countListenerOn = this.element;
+    }
   }
 
   _refreshCount() {

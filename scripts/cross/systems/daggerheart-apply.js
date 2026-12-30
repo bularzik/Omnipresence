@@ -14,7 +14,7 @@
  *   true, which is the system's own pending level-up: the sheet offers it.
  *   So owed levels are recorded there and `current` is left alone.
  */
-import { toGp, fromGp } from './daggerheart.js';
+import { toGp, fromGp, MAX_LEVEL } from './daggerheart.js';
 import { nextPendingLevel } from '../cross-logic.js';
 
 const PACKS = {
@@ -130,7 +130,7 @@ export default {
 
   async grantLevels(actor, creditedLevel) {
     const { current, changed } = actor.system.levelData.level;
-    const target = nextPendingLevel({ current, changed, credited: creditedLevel });
+    const target = nextPendingLevel({ current, changed, credited: creditedLevel, max: MAX_LEVEL });
     if (target !== null && target !== changed) await actor.update({ 'system.levelData.level.changed': target });
   },
 
