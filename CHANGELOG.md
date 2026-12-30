@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The linked-character id guard now also applies on Foundry 13 and unsupported
+  systems.** A sync id that a linked-character record references can no longer
+  be auto-bound by a document in a world where linked characters are
+  unavailable, as long as the shared links pack is present. Nothing else about
+  the feature changes there (no menus, screens or settings).
+
 ### Fixed
 - **A failed "Create linked character" now remembers your picks.** When creating
   the character failed before the link was saved, the class, subclass, ancestry

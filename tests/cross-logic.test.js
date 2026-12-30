@@ -761,11 +761,14 @@ test('awayCreationOutcome: a save that threw whose re-read also failed is unknow
 // ---------------------------------------------------------------- bind guard
 import { forbidsAutoBind, bindGuardState, rememberPicks } from '../scripts/cross/cross-logic.js';
 
-test('forbidsAutoBind: referenced ids only, failing closed while the index has not loaded', () => {
-  assert.equal(forbidsAutoBind({ available: false, indexLoaded: false, referenced: false }), false);   // v13 / unsupported: inert
-  assert.equal(forbidsAutoBind({ available: true, indexLoaded: false, referenced: false }), true);     // cannot check yet: closed
-  assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: true }), true);
-  assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: false }), false);
+test('forbidsAutoBind: referenced ids only, failing closed while the index has not loaded, inert without the links pack', () => {
+  assert.equal(forbidsAutoBind({ packPresent: false, indexLoaded: false, referenced: false }), false);  // no links pack: inert, nothing blocked
+  assert.equal(forbidsAutoBind({ packPresent: false, indexLoaded: true, referenced: true }), false);
+  assert.equal(forbidsAutoBind({ packPresent: true, indexLoaded: false, referenced: false }), true);    // cannot check yet: closed
+  assert.equal(forbidsAutoBind({ packPresent: true, indexLoaded: true, referenced: true }), true);
+  assert.equal(forbidsAutoBind({ packPresent: true, indexLoaded: true, referenced: false }), false);
+  // The feature being unavailable (v13, unsupported system) is not an input: the pack alone decides.
+  assert.equal(forbidsAutoBind({ available: false, packPresent: true, indexLoaded: true, referenced: true }), true);
 });
 
 // ---------------------------------------------------------------- publish gate
@@ -1197,11 +1200,11 @@ test('a filed owed id missing from the current snapshot stays filed (a stale pub
   assert.deepEqual([...after.sides.home.owedFiled].sort((a, b) => a.localeCompare(b)), ['c1', 'elsewhere']);
 });
 
-test('bindGuardState: inactive where the feature is off, unknown until the index loaded, then ready', () => {
-  assert.equal(bindGuardState({ available: false, indexLoaded: false }), 'inactive');   // v13 / unsupported: never blocks the build
-  assert.equal(bindGuardState({ available: false, indexLoaded: true }), 'inactive');
-  assert.equal(bindGuardState({ available: true, indexLoaded: false }), 'unknown');     // the index failed to load
-  assert.equal(bindGuardState({ available: true, indexLoaded: true }), 'ready');
+test('bindGuardState: inactive without the links pack, unknown until the index loaded, then ready', () => {
+  assert.equal(bindGuardState({ packPresent: false, indexLoaded: false }), 'inactive');   // no links pack: never blocks the build
+  assert.equal(bindGuardState({ packPresent: false, indexLoaded: true }), 'inactive');
+  assert.equal(bindGuardState({ packPresent: true, indexLoaded: false }), 'unknown');     // the index failed to load
+  assert.equal(bindGuardState({ packPresent: true, indexLoaded: true }), 'ready');       // also on v13 / unsupported systems
 });
 
 // ---------------------------------------------------------------- remembered picks on a pending record (op-u5m)

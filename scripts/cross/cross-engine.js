@@ -32,10 +32,12 @@ export class CrossEngine {
 
   static registerSettings() {
     // An id a pair record references is bound only by the link flow or a GM import, never automatically.
+    // The guard follows the links pack, not the feature: it applies on Foundry 13 and on
+    // unsupported systems too, wherever the (shared) pack is present.
     Bindings.registerBindGuard(omniId => forbidsAutoBind({
-      available: this.available(), indexLoaded: this.indexLoaded, referenced: this.referencedIds.has(omniId)
+      packPresent: !!LinkStore.pack, indexLoaded: this.indexLoaded, referenced: this.referencedIds.has(omniId)
     }));
-    Bindings.registerGuardState(() => bindGuardState({ available: this.available(), indexLoaded: this.indexLoaded }));
+    Bindings.registerGuardState(() => bindGuardState({ packPresent: !!LinkStore.pack, indexLoaded: this.indexLoaded }));
     game.settings.register('omnipresence', this.OVERRIDES_SETTING, {
       name: 'Cross-system pick overrides', scope: 'world', config: false, type: Object, default: {}
     });
@@ -78,16 +80,28 @@ export class CrossEngine {
     }
   }
 
-  /** Rebuild linkIndex from the links pack. */
+  /**
+   * Rebuild linkIndex from the links pack. Where the feature is unavailable
+   * (Foundry 13, an unsupported system) but the pack exists, only the set of
+   * referenced ids is loaded, for the bind guard; nothing else is touched.
+   */
   static async refreshIndex() {
     const previousPending = this.pendingHere;
     const nextIndex = new Map();
     const nextCache = new Map();
-    if (!this.available()) {
-      this.linkIndex = nextIndex; this.recordCache = nextCache; this.pendingHere = 0;
+    if (!LinkStore.pack) {
+      this.linkIndex = nextIndex; this.recordCache = nextCache; this.referencedIds = new Set(); this.pendingHere = 0;
       return;
     }
     const records = await LinkStore.all();
+    const referenced = new Set(records.flatMap(r => ['home', 'away'].map(side => r.sides?.[side]?.omniId).filter(Boolean)));
+    if (!this.available()) {
+      this.linkIndex = nextIndex; this.recordCache = nextCache; this.pendingHere = 0;
+      this.referencedIds = referenced;
+      this.indexLoaded = true;
+      Bindings.recoverSnapshot().catch(err => console.error('Omnipresence | first-build recovery failed', err));
+      return;
+    }
     // Assigned only after the await: a directory re-render while the pack is read
     // must show the old count, never a transient zero that hides the button.
     const nextPending = game.user.isGM ? pendingEntries(records, game.system.id).length : 0;
@@ -103,7 +117,7 @@ export class CrossEngine {
     }
     this.linkIndex = nextIndex;
     this.recordCache = nextCache;
-    this.referencedIds = new Set(records.flatMap(r => ['home', 'away'].map(side => r.sides?.[side]?.omniId).filter(Boolean)));
+    this.referencedIds = referenced;
     this.indexLoaded = true;
     this.pendingHere = nextPending;
     // A first bindings build that ran without the index binds its remembered carriers now.
@@ -125,7 +139,7 @@ export class CrossEngine {
 
   /** Load the index before the bindings are built, so the bind guard can answer. */
   static async loadIndex({ attempts = 3, delayMs = 1000 } = {}) {
-    if (!this.available()) return;
+    if (!LinkStore.pack) return;   // no links pack: the guard is inert, nothing to load
     // A failed read is retried a few times within this login (bounded: about
     // two seconds at most) before the bindings build has to run without it.
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -139,7 +153,19 @@ export class CrossEngine {
     }
   }
 
+  static _watching = false;
+
+  /** The guard's index follows links-pack changes (here or on another client), also where the feature is unavailable. */
+  static _watchLinksPack() {
+    if (this._watching) return;
+    this._watching = true;
+    for (const hook of ['createJournalEntry', 'updateJournalEntry', 'deleteJournalEntry']) {
+      Hooks.on(hook, doc => { if (doc.pack === LinkStore.PACK_ID) this.scheduleIndexRefresh(); });
+    }
+  }
+
   static async init() {
+    if (game.user.isGM && LinkStore.pack) this._watchLinksPack();
     if (!this.available()) return;
     await this.refreshIndex();
     if (this.pendingHere) ui.actors?.render();
@@ -152,9 +178,7 @@ export class CrossEngine {
     });
     // Other clients' links, publishes and unlinks keep this client's index (and
     // so its badges and menu entries) current without a reload.
-    for (const hook of ['createJournalEntry', 'updateJournalEntry', 'deleteJournalEntry']) {
-      Hooks.on(hook, doc => { if (doc.pack === LinkStore.PACK_ID) this.scheduleIndexRefresh(); });
-    }
+    this._watchLinksPack();
     registerItemMenu(game.system.id, {
       name: game.i18n.localize('OMNIPRESENCE.cross.swap.menu'),
       icon: '<i class="fas fa-right-left"></i>',

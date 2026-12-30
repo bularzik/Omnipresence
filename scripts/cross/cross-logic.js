@@ -599,16 +599,6 @@ export function awayCreationOutcome({ saveResolved, saveThrew = false, rereadFai
   return 'discard';
 }
 
-/**
- * May the module refuse to auto-bind this sync id? True for an id any pair
- * record references (either side, any system), and, failing closed, for every
- * id until the index of records has loaded. Inert where the feature is not
- * available (Foundry 13, unsupported system).
- */
-export function forbidsAutoBind({ available, indexLoaded, referenced }) {
-  if (!available) return false;
-  return !indexLoaded || !!referenced;
-}
 
 /**
  * The pending record with the GM's picks remembered on it (plan.picks), so the
@@ -629,14 +619,26 @@ export function rememberPicks(record, picks) {
 }
 
 /**
- * Whether the bind guard can answer for any id: 'inactive' where the feature
- * is off (it never forbids anything), 'unknown' while its index of pair
- * records has not loaded (it forbids every id, failing closed), 'ready' once
- * it can say which ids are referenced. The first bindings build waits on
- * 'unknown' instead of binding nothing.
+ * May the module refuse to auto-bind this sync id? True for an id any pair
+ * record references (either side, any system), and, failing closed, for every
+ * id until the index of records has loaded. It follows the links pack, not the
+ * cross-system feature: a world where the feature is unavailable (Foundry 13,
+ * an unsupported system) still shares that pack, so the guard applies there
+ * too. Inert only where the pack is absent.
  */
-export function bindGuardState({ available, indexLoaded }) {
-  if (!available) return 'inactive';
+export function forbidsAutoBind({ packPresent, indexLoaded, referenced }) {
+  if (!packPresent) return false;
+  return !indexLoaded || !!referenced;
+}
+
+/**
+ * Whether the bind guard can answer for any id: 'inactive' without the links
+ * pack (it never forbids anything), 'unknown' while its index of pair records
+ * has not loaded (it forbids every id, failing closed), 'ready' once it can say
+ * which ids are referenced.
+ */
+export function bindGuardState({ packPresent, indexLoaded }) {
+  if (!packPresent) return 'inactive';
   return indexLoaded ? 'ready' : 'unknown';
 }
 
