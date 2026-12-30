@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Linked characters: creating the other character is refused unless the pending
   record is for this world's game system, and linking is refused for anything
   but a player character. Each refusal shows a notice and writes nothing.
+- Linked characters: the crossing screen attached a new change listener on
+  every render; it now attaches one.
 
 ## [0.10.2] - 2026-11-29
 

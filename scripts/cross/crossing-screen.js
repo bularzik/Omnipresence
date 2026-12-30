@@ -91,7 +91,11 @@ export class CrossingScreen extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _onRender(context, options) {
     super._onRender?.(context, options);
-    this.element.addEventListener('change', () => this._refreshCount());
+    // The window element survives re-renders, so attach once (a listener per render piled up).
+    if (this._countListenerOn !== this.element) {
+      this.element.addEventListener('change', () => this._refreshCount());
+      this._countListenerOn = this.element;
+    }
   }
 
   _refreshCount() {
