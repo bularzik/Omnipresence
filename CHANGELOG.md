@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Daggerheart level is worth 2 dnd5e levels, 2 dnd5e levels are worth 1
   Daggerheart level, rounded down, and a leftover dnd5e level carries over to
   the next crossing). The number on each row can still be changed.
+- Linked characters: a gain is no longer filed under "From owed level-ups"
+  just because a new analogue's baseline level lags its credited level, and an
+  owed gain the GM left unticked now stays owed instead of coming back ticked
+  once its level row is applied. The pair record keeps the level last seen and
+  the gains filed as owed; older records are read as before, with no migration.
 
 ## [0.10.2] - 2026-11-29
 

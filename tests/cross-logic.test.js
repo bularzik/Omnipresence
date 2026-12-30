@@ -831,3 +831,84 @@ test('an unknown rule is the target rule', () => {
   assert.equal(a.suggested, b.suggested);
 });
 
+// ---------------------------------------------------------------- owed tracking (op-q83, op-8sa)
+
+const spellS = id => ({ id, kind: 'spell', name: id });
+const noteRows = rows => rows.filter(r => r.kind === 'note');
+const crossHome = (r, dest = snap('daggerheart', 4), rule) => buildCrossingRows({ record: r, from: 'home', destSnapshot: dest, rules, rule });
+const settle = (r, rows, applied = [], dismissed = []) => applyCrossingToRecord({
+  record: r, from: 'home', rows, applied, dismissed, destSnapshotAfter: snap('daggerheart', 4), complete: false, now: T2
+});
+
+test('an analogue created at level 1 and credited 3: catch-up gains are owed, later gains are ordinary', () => {
+  // Created at level 1 credited 3; the player has since taken the levels (sheet 3) and gained two things.
+  const r = linked({
+    base: { home: snap('dnd5e', 1), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 3, { progression: [spellS('c1')] }), away: snap('daggerheart', 4) },
+    credited: { home: 3, away: 4 }
+  });
+  const first = crossHome(r);
+  assert.equal(rowOf(first.rows, 'note:c1').group, 'owed');
+  assert.equal(rowOf(first.rows, 'note:c1').ticked, false);
+  // The GM brings nothing yet: the crossing is still recorded, so the level seen is now 3.
+  const after = settle(r, first.rows);
+  const withNew = { ...after, sides: { ...after.sides, home: { ...after.sides.home, snapshot: snap('dnd5e', 3, { progression: [spellS('c1'), spellS('c2')] }) } } };
+  const second = crossHome(withNew);
+  assert.equal(rowOf(second.rows, 'note:c2').group, 'progression');
+  assert.equal(rowOf(second.rows, 'note:c2').ticked, true);
+  // The gain filed as owed stays owed, collapsed and unticked.
+  assert.equal(rowOf(second.rows, 'note:c1').group, 'owed');
+  assert.equal(rowOf(second.rows, 'note:c1').ticked, false);
+});
+
+test('an unticked owed gain stays owed after its level row is applied', () => {
+  // Credited 7, baseline level 5: s1 is owed. The sheet is now 9: a level row appears beside it.
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 9, { progression: [spellS('s1')] }), away: snap('daggerheart', 4) },
+    credited: { home: 7, away: 4 }
+  });
+  const built = crossHome(r);
+  assert.equal(rowOf(built.rows, 'note:s1').group, 'owed');
+  const after = settle(r, built.rows, [{ rowId: 'level', value: 1 }]);
+  const again = rowOf(crossHome(after).rows, 'note:s1');
+  assert.equal(again.group, 'owed');
+  assert.equal(again.ticked, false);
+});
+
+test('an owed gain that is applied or dismissed is gone for good', () => {
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 7, { progression: [spellS('s1'), spellS('s2')] }), away: snap('daggerheart', 4) },
+    credited: { home: 7, away: 4 }
+  });
+  const built = crossHome(r);
+  const after = settle(r, built.rows, [{ rowId: 'note:s1', value: null }], ['note:s2']);
+  assert.deepEqual(noteRows(crossHome(after).rows), []);
+  assert.deepEqual(after.sides.home.owedFiled ?? [], []);
+});
+
+test('a record without the new fields behaves as before: owed while the baseline level is below the credit', () => {
+  const owedCase = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 7, { progression: [spellS('s1')] }), away: snap('daggerheart', 4) },
+    credited: { home: 7, away: 4 }
+  });
+  assert.equal(owedCase.sides.home.levelSeen, undefined);
+  assert.equal(rowOf(crossHome(owedCase).rows, 'note:s1').group, 'owed');
+  const ordinary = linked({
+    base: { home: snap('dnd5e', 7), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 7, { progression: [spellS('s1')] }), away: snap('daggerheart', 4) },
+    credited: { home: 7, away: 4 }
+  });
+  assert.equal(rowOf(crossHome(ordinary).rows, 'note:s1').group, 'progression');
+});
+
+test('applying records the level seen for the side crossed from', () => {
+  const r = linked({
+    base: { home: snap('dnd5e', 5), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 7), away: snap('daggerheart', 4) },
+    credited: { home: 7, away: 4 }
+  });
+  assert.equal(settle(r, crossHome(r).rows).sides.home.levelSeen, 7);
+});

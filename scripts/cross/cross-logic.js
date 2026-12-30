@@ -145,9 +145,13 @@ export function buildCrossingRows({ record, from, destSnapshot, rules, rule = 't
 
   // ---- progression with no counterpart (notes)
   const known = new Set((bFrom.progression ?? []).map(p => p.id));
-  const owed = (bFrom.level ?? 0) < credited;
+  const levelSeen = record.sides[from].levelSeen ?? bFrom.level ?? 0;
+  const filed = new Set(record.sides[from].owedFiled ?? []);
   for (const p of source.progression ?? []) {
     if (known.has(p.id)) continue;
+    // Owed once filed as owed (until applied or dismissed), or when the side's
+    // level at the last crossing was below its credit.
+    const owed = filed.has(p.id) || levelSeen < credited;
     rows.push({
       id: `note:${p.id}`, group: owed ? 'owed' : 'progression', kind: 'note',
       label: p.name, detail: p.kind, ticked: !owed, bothSides: false,
@@ -311,6 +315,19 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
         break;
     }
   }
+
+  // Owed-gain tracking for the side crossed from: a gain filed as owed stays
+  // owed until it is applied or dismissed, and the level last seen moves to
+  // the side's current level whenever a crossing from it is applied.
+  const filed = new Set(r.sides[from].owedFiled ?? []);
+  for (const row of rows ?? []) {
+    if (row.kind !== 'note') continue;
+    const id = row.id.slice('note:'.length);
+    if (appliedBy.has(row.id) || dismissedSet.has(row.id)) filed.delete(id);
+    else if (row.group === 'owed') filed.add(id);
+  }
+  r.sides[from].owedFiled = [...filed];
+  r.sides[from].levelSeen = source.level;
 
   if (complete) r.storyAt = to;
   r.baselineAt = now;
