@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
 ### Added
 - **Linked characters across systems (dnd5e and Daggerheart, Foundry 14+).** A GM
   can link a character to an analogue in another game system in a different
@@ -21,31 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never crosses and nothing is ever removed from progression. Adds a hidden
   "Omnipresence — Linked Characters" pack (restart the server once after
   updating), a "Swap for a real item" action on stand-in items, an unlink
-  action and a sheet badge.
+  action and a sheet badge. Currency crossing into a dnd5e character keeps the
+  purse's coins: a gain is added to gp, and a loss is taken from gp first.
 - **Setting: how many levels a crossing suggests (linked characters).** A GM
   setting, "Linked characters: level suggestion", chooses between *Match the
   converted level* (the default, as before) and *Per level gained* (each
   Daggerheart level is worth 2 dnd5e levels, 2 dnd5e levels are worth 1
   Daggerheart level, rounded down, and a leftover dnd5e level carries over to
   the next crossing). The number on each row can still be changed.
-- Linked characters: a gain is no longer filed under "From owed level-ups"
-  just because a new analogue's baseline level lags its credited level, and an
-  owed gain the GM left unticked now stays owed instead of coming back ticked
-  once its level row is applied. The pair record keeps the level last seen and
-  the gains filed as owed; older records are read as before, with no migration.
-- Linked characters: a currency crossing into a dnd5e character no longer
-  rewrites the purse as gold (3 pp, 12 gp, 40 sp used to become 46 gp). A gain
-  is added to gp; a loss is taken from gp first, then from platinum, electrum,
-  silver and copper in that order, with change given back in gp. The purse
-  never goes below zero.
-- Linked characters: Unlink now says what happened. If the actor is no longer
-  the bound side of its pair it explains that nothing was unlinked, instead of
-  reporting success.
-- Linked characters: creating the other character is refused unless the pending
-  record is for this world's game system, and linking is refused for anything
-  but a player character. Each refusal shows a notice and writes nothing.
-- Linked characters: the crossing screen attached a new change listener on
-  every render; it now attaches one.
 
 ### Fixed
 - **Overlapping pushes of a new character could create two shared copies.**
@@ -581,7 +566,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/publish` slash command and a GitHub Actions release workflow (manifest,
   download, and url fields for Foundry installation).
 
-[Unreleased]: https://github.com/bularzik/Omnipresence/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/bularzik/Omnipresence/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/bularzik/Omnipresence/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/bularzik/Omnipresence/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/bularzik/Omnipresence/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/bularzik/Omnipresence/compare/v0.9.0...v0.10.0
