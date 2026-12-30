@@ -10,7 +10,7 @@ npm test                              # run all unit tests (Node's built-in runn
 node --test tests/sync-logic.test.js  # run a single test file
 ```
 
-255 tests. Only the **pure** layers (`scripts/sync-logic.js`, `scripts/security-logic.js`) and the `module.json` pack declarations are unit-tested —
+304 tests. Only the **pure** layers (`scripts/sync-logic.js`, `scripts/security-logic.js`) and the `module.json` pack declarations are unit-tested —
 everything that touches Foundry globals (`game`, `Hooks`, `ui`, `ApplicationV2`)
 is not unit-testable and is covered by the Playwright suite below instead,
 plus manual verification for the onboarding dialog, which has no automated
@@ -25,11 +25,13 @@ npm run test:e2e                                    # full Playwright suite
 npx playwright test tests/e2e/allow-list.spec.js    # one spec
 ```
 
-64 tests across 20 spec files (`allow-list`, `bindings`, `delete-reimport`,
-`embedded-sync`, `folder-membership`, `folder-module-flags`, `folder-pending`,
-`folder-selection`, `folder-sync`, `hidden-packs`,
-`journal-sync`, `link-rewriting`, `macro-dangling`, `map-pins`,
-`pack-staleness`, `cross-system`, `security`, `sync-followups`, `sync-followups-2`, `user-config`).
+115 tests across 24 spec files (`allow-list`, `bindings`, `cross-followups`,
+`cross-system`, `delete-reimport`, `embedded-sync`, `folder-membership`,
+`folder-module-flags`, `folder-pending`, `folder-selection`, `folder-sync`,
+`hidden-packs`, `journal-sync`, `link-actor`, `link-rewriting`, `live-import`,
+`macro-dangling`, `map-pins`, `pack-staleness`, `security`, `sync-followups`,
+`sync-followups-2`, `upgrade-duplicates`, `user-config`). Counts are from a
+full run on Foundry 14.371 (`world-b` active), where none were skipped.
 
 `FOUNDRY_URL` overrides the server URL the e2e suite targets (default
 `http://localhost:30000`) — useful when a v13 test world runs on a
@@ -161,6 +163,13 @@ running, so it's specific to this "no active world" scenario, not a general
 world-switch tool.
 
 ### Cross-system specs and the Daggerheart world
+
+`cross-followups.spec.js` needs no second world: it runs in the active dnd5e
+world against a hand-built linked record whose "away" side is a stored
+Daggerheart snapshot, and covers the level-rule setting, the single change
+listener on the crossing screen, the dnd5e purse, the owed-gain bookkeeping
+on the pair record, the unlink reason and the engine-level refusals. It skips
+on Foundry 13.
 
 `cross-system.spec.js` is the one spec that needs two worlds. It needs the v14
 install, the Daggerheart system (2.14.2) and the `test-daggerheart` world
