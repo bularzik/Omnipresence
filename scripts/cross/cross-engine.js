@@ -1,12 +1,12 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, mayPublishSide, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
 import { SyncEngine } from '../sync-engine.js';
-import { deriveConflictState } from '../sync-logic.js';
+import { deriveConflictState, decideSyncAction } from '../sync-logic.js';
 
 const PUBLISH_DEBOUNCE_MS = 2000;
 
@@ -102,7 +102,13 @@ export class CrossEngine {
     if (!this.available()) return;
     await this.refreshIndex();
     if (this.pendingHere) ui.actors?.render();
-    await this.publishStale().catch(err => console.error('Omnipresence | refreshing published state failed', err));
+    // publishStale runs from the ready hook AFTER the login reconcile, never here:
+    // a same-system pull may still be owed, and publishing first would put the
+    // older state over the newer snapshot.
+    // A same-system pull into a linked side is published as soon as it lands.
+    Hooks.on('omnipresence.actorPulled', actor => {
+      this.onActorPulled(actor).catch(err => console.error('Omnipresence | publishing a pulled actor failed', err));
+    });
     // Other clients' links, publishes and unlinks keep this client's index (and
     // so its badges and menu entries) current without a reload.
     for (const hook of ['createJournalEntry', 'updateJournalEntry', 'deleteJournalEntry']) {
@@ -140,11 +146,43 @@ export class CrossEngine {
         if (!actor) continue;
         const current = extractSnapshot(game.system.id, actor.toObject());
         if (!snapshotChanged(current, record.sides[side].snapshot)) continue;
+        if (!mayPublishSide({ syncAction: await this._syncActionFor(actor) })) continue;
         await this.publish(actor);
         n += 1;
       }
     }
     return n;
+  }
+
+  /**
+   * The same-system sync decision for `actor`: null when it is not enrolled,
+   * 'none' when there is no shared copy to compare with, 'unknown' when the
+   * shared copy could not be read (fail closed: no publish).
+   */
+  static async _syncActionFor(actor) {
+    if (!SyncRegistry.isEnrolled(actor)) return null;
+    try {
+      if (!SyncEngine._getPack()) return 'none';
+      const comp = await SyncEngine._getCompendiumActor(actor.getFlag('omnipresence', 'id'));
+      if (!comp) return 'none';
+      return decideSyncAction({
+        localSyncedAt: actor.getFlag('omnipresence', 'syncedAt'),
+        compSyncedAt: comp.getFlag('omnipresence', 'syncedAt'),
+        localModifiedAt: actor.getFlag('omnipresence', 'localModifiedAt')
+      });
+    } catch (err) {
+      console.error('Omnipresence | could not read the shared copy of', actor.name, err);
+      return 'unknown';
+    }
+  }
+
+  /** A same-system pull just rewrote `actor` (internal write, so no update hook fired): publish it if it is a linked side. */
+  static async onActorPulled(actor) {
+    if (!actor || actor.pack || !game.users.activeGM?.isSelf || !this.available()) return;
+    const found = this.cachedRecordFor(actor);
+    if (!found) return;
+    if (!snapshotChanged(extractSnapshot(game.system.id, actor.toObject()), found.record.sides[found.side].snapshot)) return;
+    await this.publish(actor);
   }
 
   /**

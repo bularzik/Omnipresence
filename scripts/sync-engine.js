@@ -185,6 +185,9 @@ export class SyncEngine {
       );
       return false;
     }
+    // The update above is internal (no change hook), so tell the cross-system
+    // engine explicitly that this actor now holds new shared state.
+    try { Hooks.callAll('omnipresence.actorPulled', localActor); } catch (err) { console.error('Omnipresence | pull notification failed', err); }
     return true;
   }
 

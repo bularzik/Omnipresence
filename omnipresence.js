@@ -96,7 +96,19 @@ Hooks.once('ready', async () => {
 
   const proceed = await Onboarding.ensureOnboarded();
   if (proceed) {
-    await runLoginReconcile();
+    try {
+      await runLoginReconcile();
+    } catch (err) {
+      console.error('Omnipresence | login reconcile failed', err);
+    }
+  }
+
+  // Publish linked sides only now: the reconcile above may have pulled newer
+  // same-system state, and its failure must not stop this.
+  try {
+    await CrossEngine.publishStale();
+  } catch (err) {
+    console.error('Omnipresence | refreshing published state failed', err);
   }
 
   // A linked character waiting to be created in this world (not awaited: it is a prompt).

@@ -708,3 +708,15 @@ test('forbidsAutoBind: referenced ids only, failing closed while the index has n
   assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: true }), true);
   assert.equal(forbidsAutoBind({ available: true, indexLoaded: true, referenced: false }), false);
 });
+
+// ---------------------------------------------------------------- publish gate
+import { mayPublishSide } from '../scripts/cross/cross-logic.js';
+
+test('mayPublishSide: publish unless a same-system pull or conflict is still owed', () => {
+  assert.equal(mayPublishSide({ syncAction: null }), true);        // not enrolled in same-system sync
+  assert.equal(mayPublishSide({ syncAction: 'none' }), true);
+  assert.equal(mayPublishSide({ syncAction: 'push' }), true);
+  assert.equal(mayPublishSide({ syncAction: 'pull' }), false);
+  assert.equal(mayPublishSide({ syncAction: 'conflict' }), false);
+  assert.equal(mayPublishSide({ syncAction: 'unknown' }), false);  // could not be determined: closed
+});

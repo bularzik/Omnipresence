@@ -437,3 +437,15 @@ export function forbidsAutoBind({ available, indexLoaded, referenced }) {
   if (!available) return false;
   return !indexLoaded || !!referenced;
 }
+
+/**
+ * May a linked side be published right now? `syncAction` is the same-system
+ * sync decision for the actor (decideSyncAction), null when it is not enrolled
+ * in same-system sync, and 'unknown' when it could not be determined. A pull
+ * or conflict still owed means the local copy is not the newest state of the
+ * character, so publishing it would overwrite a newer snapshot.
+ */
+export function mayPublishSide({ syncAction }) {
+  if (syncAction == null) return true;
+  return syncAction === 'none' || syncAction === 'push';
+}
