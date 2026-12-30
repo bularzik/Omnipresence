@@ -106,6 +106,8 @@ export class CrossEngine {
     this.referencedIds = new Set(records.flatMap(r => ['home', 'away'].map(side => r.sides?.[side]?.omniId).filter(Boolean)));
     this.indexLoaded = true;
     this.pendingHere = nextPending;
+    // A first bindings build that ran without the index binds its remembered carriers now.
+    Bindings.recoverSnapshot().catch(err => console.error('Omnipresence | first-build recovery failed', err));
     // The directory's pending-characters button follows the count.
     if (previousPending !== this.pendingHere) ui.actors?.render();
     Hooks.callAll('omnipresence.crossIndexRefreshed');
@@ -122,9 +124,19 @@ export class CrossEngine {
   }
 
   /** Load the index before the bindings are built, so the bind guard can answer. */
-  static async loadIndex() {
+  static async loadIndex({ attempts = 3, delayMs = 1000 } = {}) {
     if (!this.available()) return;
-    await this.refreshIndex();
+    // A failed read is retried a few times within this login (bounded: about
+    // two seconds at most) before the bindings build has to run without it.
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        await this.refreshIndex();
+        return;
+      } catch (err) {
+        console.error(`Omnipresence | link index load failed (attempt ${attempt} of ${attempts})`, err);
+        if (attempt < attempts) await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
   }
 
   static async init() {

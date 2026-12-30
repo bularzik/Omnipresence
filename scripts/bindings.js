@@ -4,7 +4,7 @@ import { SyncEngine } from './sync-engine.js';
 import { JournalSync } from './journal-sync.js';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, pullAllowed, mergeDuplicateRecord, pushRefusalRecord,
-  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingDroppedOnDelete, bindingsBuildDecision
+  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingDroppedOnDelete, snapshotForUnknownBuild, recoverSnapshotPlan
 } from './security-logic.js';
 
 // The sync flags a detached document loses: without its omni id it is an
@@ -22,6 +22,8 @@ export class Bindings {
   static SETTING = 'bindings';
   static BUILT = 'bindingsBuilt';
   static DUPLICATES = 'bindingDuplicates';
+  // GM-only: the carriers a first build could not bind because the link index was unavailable.
+  static SNAPSHOT = 'bindingSnapshot';
   static PACK_REMOVALS = 'pendingPackRemovals';
 
   // Pending writes, visible to get() before the setting round-trips, and the
@@ -67,6 +69,9 @@ export class Bindings {
     });
     game.settings.register('omnipresence', this.BUILT, {
       name: 'Shared copy bindings built', scope: 'world', config: false, type: Boolean, default: false
+    });
+    game.settings.register('omnipresence', this.SNAPSHOT, {
+      name: 'First-build carrier snapshot', scope: 'world', config: false, type: Array, default: []
     });
     game.settings.register('omnipresence', this.DUPLICATES, {
       name: 'Duplicate sync ids', scope: 'world', config: false, type: Object, default: {}
@@ -383,6 +388,7 @@ export class Bindings {
   static async init() {
     if (!SyncRegistry.isPusher()) return;
     const built = !game.settings.get('omnipresence', this.BUILT) && await this.build();
+    await this.recoverSnapshot();
     await this.resolveDuplicates();
     // Counted after resolveDuplicates, so the number matches the rows the
     // dashboard shows (a no-copy set with one enrolled carrier is bound).
@@ -406,18 +412,21 @@ export class Bindings {
    * set whose shared copy exists is SharedCopy-marked, so resolveDuplicates
    * never binds it — not even with one enrolled carrier. A set with no
    * shared copy follows the normal rule. Runs once per world: never after
-   * `bindingsBuilt`, and not at a login where a guard cannot answer (retried at the next).
+   * `bindingsBuilt`. When the link index could not load it still runs and
+   * binds nothing, remembering the unique carriers in the SNAPSHOT setting.
    * @returns {Promise<boolean>} true when it ran
    */
   static async build() {
-    const decision = bindingsBuildDecision({
-      built: !!game.settings.get('omnipresence', this.BUILT), guardUnknown: this._guardUnknown()
-    });
-    if (decision === 'defer') {
-      console.warn('Omnipresence | the linked-characters index could not be loaded, so the first bindings build is postponed to the next GM login.');
+    if (game.settings.get('omnipresence', this.BUILT)) return false;
+    const carriers = this._carriers();
+    // A guard that cannot answer forbids every id, so nothing is bound at this
+    // build (it still runs and finishes: the binding rules are in force for the
+    // session). What it would have bound is kept for recoverSnapshot.
+    const guardUnknown = this._guardUnknown();
+    if (guardUnknown) {
+      console.warn('Omnipresence | the linked-characters index is unavailable: the first bindings build binds nothing now; the unique carriers are remembered and bound once the index loads.');
     }
-    if (decision !== 'build') return false;
-    const { bindings, duplicates } = buildBindings(this._carriers(), id => this._forbidsAutoBind(id));
+    const { bindings, duplicates } = buildBindings(carriers, guardUnknown ? () => true : id => this._forbidsAutoBind(id));
     const existing = game.settings.get('omnipresence', this.SETTING) ?? {};
     const fresh = Object.fromEntries(Object.entries(bindings).filter(([k]) => !(k in existing)));
     await this._write(fresh);
@@ -433,8 +442,43 @@ export class Bindings {
       }
     }
     await game.settings.set('omnipresence', this.DUPLICATES, markUpgradeDuplicates(duplicates, withCopy));
+    // Before BUILT: a failure here leaves the build to run again, never a built world without its snapshot.
+    if (guardUnknown) await game.settings.set('omnipresence', this.SNAPSHOT, snapshotForUnknownBuild(carriers));
     await game.settings.set('omnipresence', this.BUILT, true);
     return true;
+  }
+
+  static _recovering = null;
+
+  /**
+   * Active GM, once the bind guard can answer (at login, and again whenever the
+   * link index loads later): bind the carriers a first build had to skip. Only
+   * snapshot entries are ever considered, and each only while it is still the
+   * unique carrier of an unreferenced, unbound id (recoverSnapshotPlan); every
+   * other entry is dropped and left to the duplicates listing. Written to
+   * SNAPSHOT: emptied here.
+   */
+  static recoverSnapshot() {
+    if (!SyncRegistry.isPusher() || this._recovering) return this._recovering ?? Promise.resolve();
+    const snapshot = game.settings.get('omnipresence', this.SNAPSHOT) ?? [];
+    if (!snapshot.length || !game.settings.get('omnipresence', this.BUILT) || this._guardUnknown()) return Promise.resolve();
+    this._recovering = (async () => {
+      const { bind, dropped } = recoverSnapshotPlan({
+        snapshot, carriers: this._carriers(), bindings: this.getAll(),
+        exists: (type, id) => !!this._lookup(type, id),
+        carriesId: (type, id, omniId) => this._lookup(type, id)?.getFlag('omnipresence', 'id') === omniId,
+        isReferenced: omniId => this._forbidsAutoBind(omniId)
+      });
+      await this._write(bind);
+      const recorded = { ...(game.settings.get('omnipresence', this.DUPLICATES) ?? {}) };
+      const settled = Object.keys(bind).filter(id => id in recorded);
+      for (const id of settled) delete recorded[id];
+      if (settled.length) await game.settings.set('omnipresence', this.DUPLICATES, recorded);
+      await game.settings.set('omnipresence', this.SNAPSHOT, []);
+      console.info(`Omnipresence | bound ${Object.keys(bind).length} carrier(s) skipped by the first build; ${dropped.length} left to the duplicates list.`);
+    })().catch(err => console.error('Omnipresence | recovering the first-build snapshot failed', err))
+      .finally(() => { this._recovering = null; });
+    return this._recovering;
   }
 
   /** Omni ids that have a shared copy in the actor or journal pack. */

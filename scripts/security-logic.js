@@ -158,15 +158,56 @@ export function staleBindingRecord({ omniId, boundExists, boundCarriesId, others
 }
 
 /**
- * Should the first bindings build run at this login? Never twice ('skip').
- * Not while a bind guard cannot answer ('defer'): it would forbid every id, so
- * nothing would be bound and the build would still be marked done, leaving
- * every id to a manual "Keep this one". The next active-GM login retries.
- * @returns {'build'|'defer'|'skip'}
+ * First bindings build while a bind guard cannot answer (the link index could
+ * not load, so every id is forbidden and nothing gets bound): the carriers that
+ * WOULD have been bound had the guard said "not referenced", as they stood at
+ * this first attempt. Duplicates and ids without a carrier are not included
+ * (the existing duplicates listing handles them). Persisted as a GM-only
+ * snapshot for recoverSnapshotPlan.
+ * @returns {Array<{omniId: string, type: string, id: string}>}
  */
-export function bindingsBuildDecision({ built = false, guardUnknown = false } = {}) {
-  if (built) return 'skip';
-  return guardUnknown ? 'defer' : 'build';
+export function snapshotForUnknownBuild(carriers) {
+  const { bindings } = buildBindings(carriers ?? [], () => false);
+  return Object.entries(bindings).map(([omniId, { type, id }]) => ({ omniId, type, id }));
+}
+
+/**
+ * Once the guard can answer: which snapshot entries may now be bound. An entry
+ * is bound only when ALL hold: its document still exists and still carries the
+ * id; it is still the only Actor/JournalEntry/Folder carrying it; the id is not
+ * pair-referenced (it then stays listed, as a normal build would list it); and
+ * nothing is bound to the id yet. Every other entry is dropped. A document that
+ * is not in the snapshot is never considered.
+ * @param {object} p
+ * @param {Array<{omniId: string, type: string, id: string}>} p.snapshot
+ * @param {Array<{omniId: string, type: string, id: string}>} p.carriers every carrier now
+ * @param {Object<string, {type: string, id: string}>} p.bindings the current bindings
+ * @param {(type: string, id: string) => boolean} p.exists
+ * @param {(type: string, id: string, omniId: string) => boolean} p.carriesId the live document still has the id
+ * @param {(omniId: string) => boolean} p.isReferenced
+ * @returns {{bind: Object<string, {type: string, id: string}>, dropped: string[]}}
+ */
+export function recoverSnapshotPlan({ snapshot, carriers, bindings, exists, carriesId, isReferenced }) {
+  const bind = {};
+  const dropped = [];
+  for (const entry of snapshot ?? []) {
+    if (!entry?.omniId) continue;
+    const { omniId, type, id } = entry;
+    const holders = (carriers ?? []).filter(c => c.omniId === omniId);
+    let ok = false;
+    try {
+      ok = BINDABLE_TYPES.includes(type) && !!id
+        && exists(type, id) === true && carriesId(type, id, omniId) === true
+        && holders.length === 1 && holders[0].type === type && holders[0].id === id
+        && !isReferenced(omniId)
+        && !(bindings ?? {})[omniId];
+    } catch {
+      ok = false;
+    }
+    if (ok) bind[omniId] = { type, id };
+    else dropped.push(omniId);
+  }
+  return { bind, dropped };
 }
 
 const BINDABLE_TYPES = ['Actor', 'JournalEntry', 'Folder'];

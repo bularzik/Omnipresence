@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, boundOmniToLocal, validateFolderRemoval,
   judgePendingRemoveClaim, pullAllowed, mergeDuplicateRecord, pushRefusalRecord, markUpgradeDuplicates,
-  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete, bindingsBuildDecision
+  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete, snapshotForUnknownBuild, recoverSnapshotPlan
 } from '../scripts/security-logic.js';
 
 // --- Login pull rule (cross-world first-push race) --------------------------
@@ -420,29 +420,57 @@ test('bindingDroppedOnDelete: only a binding that names exactly the deleted docu
   assert.equal(bindingDroppedOnDelete({ binding: { type: 'Scene', id: 'a1' }, docType: 'Scene', docId: 'a1' }), false);
 });
 
-// --- First bindings build and a guard that cannot answer (op-eh9) ----------
+// --- First bindings build while the link index is unavailable (op-eh9) ------
 
-test('bindingsBuildDecision: the build is deferred while a guard cannot tell, and never after it ran', () => {
-  assert.equal(bindingsBuildDecision({ built: false, guardUnknown: false }), 'build');
-  assert.equal(bindingsBuildDecision({ built: false, guardUnknown: true }), 'defer');
-  assert.equal(bindingsBuildDecision({ built: true, guardUnknown: false }), 'skip');
-  assert.equal(bindingsBuildDecision({ built: true, guardUnknown: true }), 'skip');
-  assert.equal(bindingsBuildDecision({}), 'build');
+test('snapshotForUnknownBuild: exactly the unique carriers that would have been bound', () => {
+  const carriers = [
+    { omniId: 'a', type: 'Actor', id: 'a1', enrolled: true },
+    { omniId: 'dup', type: 'Actor', id: 'd1' }, { omniId: 'dup', type: 'JournalEntry', id: 'd2' },   // duplicates: the existing listing
+    { omniId: 'j', type: 'JournalEntry', id: 'j1' },
+    { omniId: 'f', type: 'Folder', id: 'f1' },
+    { omniId: null, type: 'Actor', id: 'x' }
+  ];
+  assert.deepEqual(snapshotForUnknownBuild(carriers), [
+    { omniId: 'a', type: 'Actor', id: 'a1' }, { omniId: 'j', type: 'JournalEntry', id: 'j1' }, { omniId: 'f', type: 'Folder', id: 'f1' }
+  ]);
+  assert.deepEqual(snapshotForUnknownBuild([]), []);
+  assert.deepEqual(snapshotForUnknownBuild(undefined), []);
 });
 
-test('binding removal (op-5li follow-up): gone + no other carrier is dropped; another carrier, a pair reference, or a present document keeps it', () => {
-  const bindings = { x: { type: 'Actor', id: 'a1' } };
-  const gone = () => false;
-  const present = () => true;
-  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => false), ['x']);        // gone, nobody else carries it
-  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => true), []);            // another document carries the id
-  assert.deepEqual(staleBindingIds(bindings, gone, () => true, () => false), []);            // pair-referenced
-  assert.deepEqual(staleBindingIds(bindings, present, () => false, () => false), []);        // document still there
-  assert.deepEqual(staleBindingIds(bindings, gone, () => false, () => { throw new Error('x'); }), []); // cannot tell: keep
+const recoverCtx = (over = {}) => ({
+  snapshot: [{ omniId: 'a', type: 'Actor', id: 'a1' }],
+  carriers: [{ omniId: 'a', type: 'Actor', id: 'a1' }],
+  bindings: {},
+  exists: () => true,
+  carriesId: () => true,
+  isReferenced: () => false,
+  ...over
 });
 
-test('bindingDroppedOnDelete: another carrier of the id keeps the binding', () => {
-  const b = { type: 'Actor', id: 'a1' };
-  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', otherCarrier: false }), true);
-  assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', otherCarrier: true }), false);
+test('recoverSnapshotPlan: an entry whose document still exists, still carries the id and is its only carrier is bound', () => {
+  assert.deepEqual(recoverSnapshotPlan(recoverCtx()), { bind: { a: { type: 'Actor', id: 'a1' } }, dropped: [] });
+});
+
+test('recoverSnapshotPlan: every failed condition drops the entry and binds nothing', () => {
+  const dropped = ctx => { const out = recoverSnapshotPlan(recoverCtx(ctx)); return { bind: out.bind, dropped: out.dropped }; };
+  const none = { bind: {}, dropped: ['a'] };
+  assert.deepEqual(dropped({ exists: () => false }), none);                       // the document is gone
+  assert.deepEqual(dropped({ carriesId: () => false }), none);                    // it no longer carries the id
+  assert.deepEqual(dropped({ carriers: [{ omniId: 'a', type: 'Actor', id: 'a1' }, { omniId: 'a', type: 'Actor', id: 'late' }] }), none); // a second document started carrying it
+  assert.deepEqual(dropped({ carriers: [{ omniId: 'a', type: 'Actor', id: 'other' }] }), none);   // the only carrier is now another document
+  assert.deepEqual(dropped({ isReferenced: id => id === 'a' }), none);            // pair-referenced: stays listed
+  assert.deepEqual(dropped({ bindings: { a: { type: 'Actor', id: 'other' } } }), none);           // bound to something else meanwhile
+  assert.deepEqual(dropped({ bindings: { a: { type: 'Actor', id: 'a1' } } }), none);             // already bound: nothing to do
+});
+
+test('recoverSnapshotPlan: a document that was not in the snapshot is never bound; malformed entries are dropped', () => {
+  const ctx = recoverCtx({
+    snapshot: [{ omniId: 'a', type: 'Actor', id: 'a1' }, null, { omniId: 'z', type: 'Scene', id: 's' }, { type: 'Actor', id: 'q' }],
+    carriers: [{ omniId: 'a', type: 'Actor', id: 'a1' }, { omniId: 'late', type: 'Actor', id: 'l1' }]
+  });
+  const out = recoverSnapshotPlan(ctx);
+  assert.deepEqual(Object.keys(out.bind), ['a']);
+  assert.equal('late' in out.bind, false);
+  assert.deepEqual(recoverSnapshotPlan({ ...recoverCtx(), snapshot: [] }), { bind: {}, dropped: [] });
+  assert.deepEqual(recoverSnapshotPlan({ ...recoverCtx(), snapshot: undefined }), { bind: {}, dropped: [] });
 });
