@@ -83,10 +83,14 @@ export class CrossEngine {
     const previousPending = this.pendingHere;
     const nextIndex = new Map();
     const nextCache = new Map();
-    this.pendingHere = 0;
-    if (!this.available()) { this.linkIndex = nextIndex; this.recordCache = nextCache; return; }
+    if (!this.available()) {
+      this.linkIndex = nextIndex; this.recordCache = nextCache; this.pendingHere = 0;
+      return;
+    }
     const records = await LinkStore.all();
-    this.pendingHere = game.user.isGM ? pendingEntries(records, game.system.id).length : 0;
+    // Assigned only after the await: a directory re-render while the pack is read
+    // must show the old count, never a transient zero that hides the button.
+    const nextPending = game.user.isGM ? pendingEntries(records, game.system.id).length : 0;
     for (const record of records) {
       for (const side of ['home', 'away']) {
         const omniId = record.sides?.[side]?.omniId;
@@ -101,6 +105,7 @@ export class CrossEngine {
     this.recordCache = nextCache;
     this.referencedIds = new Set(records.flatMap(r => ['home', 'away'].map(side => r.sides?.[side]?.omniId).filter(Boolean)));
     this.indexLoaded = true;
+    this.pendingHere = nextPending;
     // The directory's pending-characters button follows the count.
     if (previousPending !== this.pendingHere) ui.actors?.render();
     Hooks.callAll('omnipresence.crossIndexRefreshed');

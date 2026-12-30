@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The pending-characters button no longer flickers away** while the linked
+  characters list refreshes.
 - **The crossing screen no longer keeps an old suggested value as if you had
   typed it.** After Dismiss re-draws the rows, a row you had not edited shows its
   new suggestion; only values, ticks and "create as" choices you changed stay.
