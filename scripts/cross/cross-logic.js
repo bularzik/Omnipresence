@@ -498,8 +498,8 @@ export function mergeRowState(previous, rows) {
 /**
  * Fold what the screen's inputs show right now into the row state, judged
  * against the rows currently displayed: a value counts as the GM's (edited)
- * only when it differs from that row's suggestion, a tick only when it differs
- * from the row's default, a "create as" choice only when one is picked. Rows
+ * once it differs from that row's suggestion, a tick once it differs from the
+ * row's default, a "create as" choice once one is picked, and stays so. Rows
  * the inputs do not show are left as they were.
  * @param {object|null} previous the state from mergeRowState/readRowState
  * @param {Array} rows the rows the inputs were rendered from
@@ -515,9 +515,11 @@ export function readRowState(previous, rows, read) {
     }
   };
   const byId = new Map((rows ?? []).map(r => [r.id, r]));
+  // Marks are only ever added here: once the GM changed a tick, value or choice
+  // it stays theirs, even if the row's default later moves onto it. They are
+  // dropped only when the row itself disappears (mergeRowState).
   const mark = (field, id, differs) => {
     if (differs) out.edited[field][id] = true;
-    else delete out.edited[field][id];
   };
   for (const [id, checked] of Object.entries(read?.ticked ?? {})) {
     const row = byId.get(id);

@@ -629,15 +629,15 @@ test('mergeRowState: an unedited row takes the NEW suggestion, an edited row kee
   assert.equal(merged.ticked.level, true);
 });
 
-test('readRowState: a value or tick equal to the row\'s default is not an edit; a change is', () => {
+test('readRowState: a value or tick equal to the row\'s default is not an edit; a change is, and stays one', () => {
   const rows = [{ id: 'level', ticked: true, suggested: 2 }, { id: 'gained:a', ticked: true, suggested: 1 }];
   const s = readRowState(null, rows, { ticked: { level: true, 'gained:a': true }, values: { level: '2', 'gained:a': '1' }, createAs: { 'gained:a': '' } });
   assert.deepEqual(s.edited, { ticked: {}, values: {}, createAs: {} });
   const t = readRowState(s, rows, { ticked: { level: false, 'gained:a': true }, values: { level: '0', 'gained:a': '1' }, createAs: { 'gained:a': 'Item.x' } });
   assert.deepEqual(t.edited, { ticked: { level: true }, values: { level: true }, createAs: { 'gained:a': true } });
-  // typing the suggestion back clears the edit
+  // an edit mark is never removed by reading: typing the suggestion back is still the GM's choice
   const u = readRowState(t, rows, { ticked: { level: true, 'gained:a': true }, values: { level: '2', 'gained:a': '1' }, createAs: { 'gained:a': '' } });
-  assert.deepEqual(u.edited, { ticked: {}, values: {}, createAs: {} });
+  assert.deepEqual(u.edited, { ticked: { level: true }, values: { level: true }, createAs: { 'gained:a': true } });
   // a row the DOM no longer shows keeps its old state untouched
   const v = readRowState(t, rows, { ticked: {}, values: {}, createAs: {} });
   assert.equal(v.edited.values.level, true);
@@ -1310,4 +1310,27 @@ test('perLevel: a row whose carry converts to at least one level is offered agai
   assert.equal(c.rec.sides.home.levelCarry, 3);
   // Dismiss discards under perLevel too.
   assert.equal(rowFor(crossing(r, 'home', 3, 0, { dismiss: true }).rec, 'home', 3), undefined);
+});
+
+test('readRowState: a tick the GM changed stays theirs across two merges, even when the default flips to it and back', () => {
+  const row = ticked => [{ id: 'qty:b', ticked, suggested: 4 }];
+  let state = mergeRowState(null, row(true));
+  state = readRowState(state, row(true), { ticked: { 'qty:b': false }, values: {}, createAs: {} });   // GM unticks
+  state = mergeRowState(state, row(false));                                                            // default flips to unticked
+  assert.equal(state.ticked['qty:b'], false);
+  state = readRowState(state, row(false), { ticked: { 'qty:b': false }, values: {}, createAs: {} });  // equals the default now
+  state = mergeRowState(state, row(true));                                                             // default flips back
+  assert.equal(state.ticked['qty:b'], false);                                                          // still the GM's untick
+  // a vanished row drops its mark
+  assert.deepEqual(mergeRowState(state, []).edited, { ticked: {}, values: {}, createAs: {} });
+});
+
+test('readRowState: a typed value stays theirs across two merges, even when the suggestion moves onto it and away', () => {
+  const row = suggested => [{ id: 'level', ticked: true, suggested }];
+  let state = mergeRowState(null, row(2));
+  state = readRowState(state, row(2), { ticked: {}, values: { level: '5' }, createAs: {} });
+  state = mergeRowState(state, row(5));
+  state = readRowState(state, row(5), { ticked: {}, values: { level: '5' }, createAs: {} });           // equals the suggestion now
+  state = mergeRowState(state, row(3));
+  assert.equal(state.values.level, '5');
 });
