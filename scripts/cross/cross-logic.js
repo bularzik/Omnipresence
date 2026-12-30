@@ -92,6 +92,52 @@ const otherSide = side => (side === 'home' ? 'away' : 'home');
 const qtyOf = item => (item?.quantity ?? 1);
 const byId = (list, id) => (list ?? []).find(i => i.id === id) ?? null;
 
+
+const NO_CAP = 1e9;
+const carryOf = side => Math.max(0, Number(side?.levelCarry) || 0);
+
+/** Destination levels still available before its system maximum (counting levels it already holds). */
+function roomFor({ record, to, rules, destLevel }) {
+  const max = rules.maxLevel?.(record.sides[to].system);
+  if (!Number.isFinite(max)) return NO_CAP;
+  const held = Math.max(record.sides[to].creditedLevel ?? 0, Number(destLevel) || 0);
+  return Math.max(0, max - held);
+}
+
+/**
+ * What applying a level row with the GM's `value` does to the pair record, so
+ * the engine and applyCrossingToRecord agree. `toCredited` is what the
+ * destination applier's grantLevels must be given.
+ *   perLevel: from side keeps creditedLevel = source level and carries what
+ *   was not used; the destination moves its own uncounted levels into its
+ *   carry and is credited the granted levels on top of what it really holds.
+ *   target: the destination is credited `value` more; nothing is carried.
+ */
+export function planLevelGrant({ record, from, row, value, destLevel, rule = 'target' }) {
+  const to = otherSide(from);
+  const t = record.sides[to];
+  const tCred = t.creditedLevel ?? 0;
+  if (levelRuleOf(rule) !== 'perLevel') {
+    const granted = Number(value) || 0;
+    return { granted, used: null, fromCarry: 0, toCredited: tCred + granted, toCarry: carryOf(t) };
+  }
+  const raw = Math.floor(Number(value));
+  const room = row.room ?? NO_CAP;
+  const granted = Math.min(Number.isFinite(raw) ? Math.max(0, raw) : 0, room);
+  const ratio = row.ratio ?? 1;
+  const available = row.available ?? Math.max(0, row.sourceLevel - row.creditedLevel) + carryOf(record.sides[from]);
+  const convertible = Math.floor(available / ratio + 1e-9);
+  // Levels that could not convert because the destination is at its maximum are dropped, not carried.
+  const capped = room < convertible && granted >= room;
+  const used = capped ? available : Math.min(available, Math.ceil(granted * ratio - 1e-9));
+  const actual = Math.max(0, Number(destLevel) || 0);
+  return {
+    granted, used, fromCarry: available - used,
+    toCredited: Math.max(tCred, actual) + granted,
+    toCarry: carryOf(t) + Math.max(0, actual - tCred)
+  };
+}
+
 /** The item map entry that has `id` on the `side` side, or null. */
 function entryFor(itemMap, side, id) {
   return (itemMap ?? []).find(e => e[side] === id) ?? null;
@@ -120,24 +166,35 @@ export function buildCrossingRows({ record, from, destSnapshot, rules, rule = 't
 
   // ---- level
   const credited = record.sides[from].creditedLevel ?? 0;
-  const gain = source.level - credited;
-  if (gain > 0) {
-    const ratio = rules.levelRatio?.(record.sides[from].system) ?? 1;
-    let levels;
-    let carry = 0;
-    if (levelRuleOf(rule) === 'perLevel') {
-      // Whole destination levels only; the source levels not used carry over.
-      levels = Math.floor(gain / ratio);
-      carry = Math.max(0, gain - levels * ratio);
-    } else {
-      levels = Math.max(0, rules.convertLevel(source.level, record.sides[from].system) - (record.sides[to].creditedLevel ?? 0));
+  const gain = Math.max(0, source.level - credited);
+  const ratio = rules.levelRatio?.(record.sides[from].system) ?? 1;
+  if (levelRuleOf(rule) === 'perLevel') {
+    // Whole destination levels only. Source levels not converted are kept in
+    // the side's own levelCarry (levels seen but not yet converted), apart from
+    // creditedLevel (levels seen). The destination never goes past its maximum.
+    const available = gain + carryOf(record.sides[from]);
+    const convertible = Math.floor(available / ratio + 1e-9);
+    const room = roomFor({ record, to, rules, destLevel: destSnapshot?.level });
+    const suggested = Math.min(convertible, room);
+    const carry = room < convertible ? 0 : Math.max(0, available - Math.ceil(suggested * ratio - 1e-9));
+    if (gain > 0 || suggested > 0) {
+      rows.push({
+        id: 'level', group: 'progression', kind: 'level',
+        label: String(source.level),
+        detail: `${credited} → ${source.level}${carry > 0 ? ` (${carry} carried over)` : ''}`,
+        ticked: true, bothSides: false, suggested, sourceItemId: null, destItemId: null,
+        creditedLevel: credited, sourceLevel: source.level, ratio, carry, available, room,
+        destGain: Math.max(0, (destSnapshot?.level ?? 0) - (bTo?.level ?? 0))
+      });
     }
+  } else if (gain > 0) {
+    const levels = Math.max(0, rules.convertLevel(source.level, record.sides[from].system) - (record.sides[to].creditedLevel ?? 0));
     rows.push({
       id: 'level', group: 'progression', kind: 'level',
       label: String(source.level),
-      detail: `${credited} → ${source.level}${carry > 0 ? ` (${carry} carried over)` : ''}`,
+      detail: `${credited} → ${source.level}`,
       ticked: true, bothSides: false, suggested: levels, sourceItemId: null, destItemId: null,
-      creditedLevel: credited, sourceLevel: source.level, ratio, carry,
+      creditedLevel: credited, sourceLevel: source.level, ratio, carry: 0,
       // Both sides gained: the destination's own gain since the baseline, shown beside the source's.
       destGain: Math.max(0, (destSnapshot?.level ?? 0) - (bTo?.level ?? 0))
     });
@@ -257,15 +314,19 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
     switch (row.kind) {
       case 'level': {
         bFrom.level = source.level;
-        const gain = row.sourceLevel - row.creditedLevel;
-        let used = gain;   // dismissed, or the target rule: every gained level is counted
-        if (a) {
-          const granted = Number(a.value) || 0;
-          r.sides[to].creditedLevel = (r.sides[to].creditedLevel ?? 0) + granted;
-          // Per level gained: only the source levels the number granted stands for.
-          if (levelRuleOf(rule) === 'perLevel') used = Math.min(gain, Math.max(0, Math.ceil(granted * (row.ratio ?? 1))));
+        // creditedLevel means "levels seen", whatever the rule.
+        r.sides[from].creditedLevel = row.sourceLevel;
+        if (levelRuleOf(rule) !== 'perLevel') {
+          r.sides[from].levelCarry = 0;
+          if (a) r.sides[to].creditedLevel = (r.sides[to].creditedLevel ?? 0) + (Number(a.value) || 0);
+        } else if (a) {
+          const plan = planLevelGrant({ record: r, from, row, value: a.value, destLevel: after.level, rule });
+          r.sides[from].levelCarry = plan.fromCarry;
+          r.sides[to].creditedLevel = plan.toCredited;
+          r.sides[to].levelCarry = plan.toCarry;
+        } else {
+          r.sides[from].levelCarry = 0;   // dismissed: everything counted, nothing carried
         }
-        r.sides[from].creditedLevel = row.creditedLevel + used;
         break;
       }
       case 'note': {
@@ -326,7 +387,9 @@ export function applyCrossingToRecord({ record, from, rows, applied, dismissed, 
     if (appliedBy.has(row.id) || dismissedSet.has(row.id)) filed.delete(id);
     else if (row.group === 'owed') filed.add(id);
   }
-  r.sides[from].owedFiled = [...filed];
+  // A filed id the source no longer has is gone for good.
+  const present = new Set((source.progression ?? []).map(p => p.id));
+  r.sides[from].owedFiled = [...filed].filter(id => present.has(id));
   r.sides[from].levelSeen = source.level;
 
   if (complete) r.storyAt = to;
@@ -373,10 +436,10 @@ export function safeText(value) {
 /**
  * The pending level a Daggerheart-style sheet should hold after owed levels
  * are credited: the larger of what is already pending and the credit, and
- * only when it is above the current level. null = nothing to write.
+ * only when it is above the current level, never past `max`. null = nothing to write.
  */
-export function nextPendingLevel({ current, changed, credited }) {
-  const target = Math.max(Number(changed) || 0, Number(credited) || 0);
+export function nextPendingLevel({ current, changed, credited, max = Infinity }) {
+  const target = Math.min(Math.max(Number(changed) || 0, Number(credited) || 0), max);
   return target > (Number(current) || 0) ? target : null;
 }
 

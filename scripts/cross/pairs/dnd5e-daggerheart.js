@@ -57,6 +57,7 @@ const DND_RANK = [['str', 'strength'], ['dex', 'agility'], ['dex', 'finesse'],
 const DH_ARRAY = [2, 1, 1, 0, 0, -1];
 const DND_ARRAY = [15, 14, 13, 12, 10];
 
+const MAX_LEVEL = { dnd5e: 20, daggerheart: 10 };
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 export default {
@@ -65,8 +66,8 @@ export default {
   convertLevel(level, from) {
     const l = Number(level) || 0;
     return from === 'dnd5e'
-      ? clamp(Math.ceil(l / 2), 1, 10)
-      : clamp(2 * l - 1, 1, 20);
+      ? clamp(Math.ceil(l / 2), 1, MAX_LEVEL.daggerheart)
+      : clamp(2 * l - 1, 1, MAX_LEVEL.dnd5e);
   },
 
   /**
@@ -76,6 +77,11 @@ export default {
    */
   levelRatio(from) {
     return from === 'dnd5e' ? 2 : 0.5;
+  },
+
+  /** Highest level of `system`. */
+  maxLevel(system) {
+    return MAX_LEVEL[system] ?? Infinity;
   },
 
   convertScores(scores, from) {

@@ -1,7 +1,7 @@
 import { LinkStore } from './link-store.js';
 import { extractSnapshot, isCrossSupported } from './systems/index.js';
 import { getPairRules } from './pair-rules.js';
-import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
+import { pendingEntries, buildLinkPlan, createPairRecord, completeLink, awayCreationOutcome, forbidsAutoBind, buildCrossingRows, applyCrossingToRecord, planLevelGrant, safeText, snapshotChanged, mayPublishSide, pendingDeclineOutcome, sideOf, sideInSystem, decideLinkStart } from './cross-logic.js';
 import { getApplier, registerItemMenu } from './systems/apply-index.js';
 import { Bindings } from '../bindings.js';
 import { SyncRegistry } from '../sync-registry.js';
@@ -320,7 +320,7 @@ export class CrossEngine {
     if (!game.user.isGM) throw new Error('Only a GM can link characters.');
     if (!this.available()) throw new Error('Cross-system links are not available here.');
     // Only a player character can be linked (the link screen already filters; this keeps the engine honest).
-    if (actor?.type !== 'character') throw new Error(game.i18n.format('OMNIPRESENCE.cross.link.notCharacter', { name: safeText(actor?.name) }));
+    if (actor?.type !== 'character') throw new Error(game.i18n.format('OMNIPRESENCE.cross.link.notCharacter', { name: actor?.name }));
     const rules = getPairRules(game.system.id, awaySystem);
     if (!rules) throw new Error(`No rules for ${game.system.id} and ${awaySystem}.`);
 
@@ -608,7 +608,6 @@ export class CrossEngine {
     const skipped = [];
     const skippedIds = [];
     let failure = null;
-    let credited = record.sides[to].creditedLevel ?? 0;
 
     for (const id of ticked) {
       const row = byId.get(id);
@@ -617,8 +616,9 @@ export class CrossEngine {
         switch (row.kind) {
           case 'level': {
             const levels = Math.max(0, Math.round(num(id, row.suggested)));
-            if (levels > 0) await applier.grantLevels(actor, credited + levels);
-            credited += levels;
+            // The pure plan decides the grant target (never credited + levels here).
+            const plan = planLevelGrant({ record, from, row, value: levels, destLevel: destSnapshotBefore.level, rule });
+            if (plan.granted > 0) await applier.grantLevels(actor, plan.toCredited);
             applied.push({ rowId: id, value: levels });
             break;
           }

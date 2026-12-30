@@ -113,7 +113,7 @@ test('no function mutates its input', () => {
 });
 
 // ---------------------------------------------------------------- crossing rows
-import { buildCrossingRows } from '../scripts/cross/cross-logic.js';
+import { buildCrossingRows, planLevelGrant } from '../scripts/cross/cross-logic.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const T1 = '2026-01-02T00:00:00.000Z';
@@ -778,41 +778,41 @@ const applyLevel = (r, from, value, rule, dismissed = false) => {
   });
 };
 
-test('rule perLevel: only the levels used are counted and the odd one carries to the next crossing', () => {
+test('rule perLevel: the odd level is carried; credited counts levels seen', () => {
   // dnd5e 5 -> 8 is 3 levels; +1 Daggerheart level uses 2 of them.
   const r = perLevelHome(8);
   const next = applyLevel(r, 'home', 1, 'perLevel');
   assert.equal(next.sides.away.creditedLevel, 4);
-  assert.equal(next.sides.home.creditedLevel, 7);
-  // The carried level is offered again: still a level row, worth +0 on its own...
-  const again = rowOf(buildCrossingRows({ record: next, from: 'home', destSnapshot: snap('daggerheart', 4), rules, rule: 'perLevel' }).rows, 'level');
-  assert.equal(again.suggested, 0);
-  assert.equal(again.carry, 1);
-  // ...and the next dnd5e level completes the pair.
+  assert.equal(next.sides.home.creditedLevel, 8);
+  assert.equal(next.sides.home.levelCarry, 1);
+  // The carry alone converts to 0: no level row.
+  assert.equal(rowOf(buildCrossingRows({ record: next, from: 'home', destSnapshot: snap('daggerheart', 4), rules, rule: 'perLevel' }).rows, 'level'), undefined);
+  // The next dnd5e level completes the pair.
   const later = { ...next, sides: { ...next.sides, home: { ...next.sides.home, snapshot: snap('dnd5e', 9) } } };
   const done = rowOf(buildCrossingRows({ record: later, from: 'home', destSnapshot: snap('daggerheart', 4), rules, rule: 'perLevel' }).rows, 'level');
   assert.equal(done.suggested, 1);
   assert.equal(done.carry, 0);
   const finished = applyLevel(later, 'home', 1, 'perLevel');
   assert.equal(finished.sides.home.creditedLevel, 9);
+  assert.equal(finished.sides.home.levelCarry, 0);
   assert.equal(finished.sides.away.creditedLevel, 5);
 });
 
-test('rule perLevel: a GM-edited number counts granted x ratio source levels, capped at the gain', () => {
+test('rule perLevel: a GM-edited number uses ceil(granted x ratio) source levels, the rest carry', () => {
   const r = perLevelHome(8);   // gain 3
-  assert.equal(applyLevel(r, 'home', 0, 'perLevel').sides.home.creditedLevel, 5);
-  assert.equal(applyLevel(r, 'home', 1, 'perLevel').sides.home.creditedLevel, 7);
-  assert.equal(applyLevel(r, 'home', 2, 'perLevel').sides.home.creditedLevel, 8);   // 4 would be used, only 3 gained
-  assert.equal(applyLevel(r, 'home', 5, 'perLevel').sides.home.creditedLevel, 8);
-  // Daggerheart source: granted 3 dnd5e levels is one and a half DH levels, rounded up to 2; gain 1 caps it.
-  const home6 = snap('dnd5e', 6);
-  const dh = linked({ base: { home: home6, away: snap('daggerheart', 3) }, cur: { home: home6, away: snap('daggerheart', 4) }, credited: { home: 6, away: 3 } });
-  assert.equal(applyLevel(dh, 'away', 1, 'perLevel').sides.away.creditedLevel, 4);
+  const carryFor = v => applyLevel(r, 'home', v, 'perLevel').sides.home.levelCarry;
+  assert.deepEqual([0, 1, 2, 5].map(carryFor), [3, 1, 0, 0]);   // 4 would be used for 2, only 3 available
+  for (const v of [0, 1, 2, 5]) assert.equal(applyLevel(r, 'home', v, 'perLevel').sides.home.creditedLevel, 8);
+  assert.equal(applyLevel(r, 'home', 'junk', 'perLevel').sides.home.levelCarry, 3);
+  assert.equal(applyLevel(r, 'home', -2, 'perLevel').sides.home.levelCarry, 3);
 });
 
-test('rule perLevel: dismissing counts every gained level', () => {
-  const next = applyLevel(perLevelHome(8), 'home', 0, 'perLevel', true);
+test('rule perLevel: dismissing counts every gained level and clears the carry', () => {
+  const carried = { ...perLevelHome(8), };
+  carried.sides.home.levelCarry = 1;
+  const next = applyLevel(carried, 'home', 0, 'perLevel', true);
   assert.equal(next.sides.home.creditedLevel, 8);
+  assert.equal(next.sides.home.levelCarry, 0);
   assert.equal(next.sides.away.creditedLevel, 3);
 });
 
@@ -911,4 +911,192 @@ test('applying records the level seen for the side crossed from', () => {
     credited: { home: 7, away: 4 }
   });
   assert.equal(settle(r, crossHome(r).rows).sides.home.levelSeen, 7);
+});
+
+// ---------------------------------------------------------------- per-level carry (levelCarry)
+
+const T3 = '2026-01-04T00:00:00.000Z';
+const PL = 'perLevel';
+/** Set a side's published level (the player levelled up there). */
+const setLevel = (r, side, level) => ({
+  ...r, sides: { ...r.sides, [side]: { ...r.sides[side], snapshot: snap(r.sides[side].system, level), publishedAt: T3 } }
+});
+/** One real crossing from `from`, the destination actor sitting at `destLevel`. Returns { rec, row, plan }. */
+function crossing(r, from, destLevel, value, { rule = PL, dismiss = false } = {}) {
+  const to = from === 'home' ? 'away' : 'home';
+  const dest = snap(r.sides[to].system, destLevel);
+  const { rows } = buildCrossingRows({ record: r, from, destSnapshot: dest, rules, rule });
+  const row = rowOf(rows, 'level');
+  const plan = row && !dismiss ? planLevelGrant({ record: r, from, row, value, destLevel, rule }) : null;
+  const rec = applyCrossingToRecord({
+    record: r, from, rows, rule, applied: row && !dismiss ? [{ rowId: 'level', value }] : [], dismissed: row && dismiss ? ['level'] : [],
+    destSnapshotAfter: dest, complete: false, now: T2
+  });
+  return { rec, row, plan };
+}
+const rowFor = (r, from, destLevel, rule = PL) =>
+  rowOf(buildCrossingRows({ record: r, from, destSnapshot: snap(r.sides[from === 'home' ? 'away' : 'home'].system, destLevel), rules, rule }).rows, 'level');
+const start = (home, away, credited = { home, away }) =>
+  linked({ base: { home: snap('dnd5e', home), away: snap('daggerheart', away) }, cur: { home: snap('dnd5e', home), away: snap('daggerheart', away) }, credited });
+
+test('perLevel round trip: an odd carried level survives a grant to the carrying side', () => {
+  let r = setLevel(start(5, 3), 'home', 6);
+  // dnd5e 6 -> Daggerheart: suggestion 0, one level carried.
+  let c = crossing(r, 'home', 3, 0);
+  assert.equal(c.row.suggested, 0);
+  assert.equal(c.row.carry, 1);
+  r = c.rec;
+  assert.equal(r.sides.home.creditedLevel, 6);
+  assert.equal(r.sides.home.levelCarry, 1);
+  // Daggerheart 3 -> 4, cross back: +2, the grant target is 8 (the actor is at 6), not 7.
+  r = setLevel(r, 'away', 4);
+  c = crossing(r, 'away', 6, 2);
+  assert.equal(c.row.suggested, 2);
+  assert.equal(c.plan.toCredited, 8);
+  r = c.rec;
+  assert.equal(r.sides.home.creditedLevel, 8);
+  assert.equal(r.sides.home.levelCarry, 1);
+  assert.equal(r.sides.away.creditedLevel, 4);
+  assert.equal(r.sides.away.levelCarry, 0);
+  // The player takes 7 and 8 and gains one more (9): one level plus the carry is a whole Daggerheart level.
+  r = setLevel(r, 'home', 9);
+  c = crossing(r, 'home', 4, 1);
+  assert.equal(c.row.suggested, 1);
+  assert.equal(c.row.carry, 0);
+  assert.equal(c.rec.sides.home.levelCarry, 0);
+  assert.equal(c.rec.sides.home.creditedLevel, 9);
+  assert.equal(c.rec.sides.away.creditedLevel, 5);
+});
+
+test('perLevel: a carry that converts to nothing has no row; one that reaches a whole level does', () => {
+  let r = setLevel(start(5, 3), 'home', 6);
+  r = crossing(r, 'home', 3, 0).rec;          // carry 1
+  assert.equal(rowFor(r, 'home', 3), undefined);
+  r = setLevel(r, 'home', 7);                 // gain 1 + carry 1
+  assert.equal(rowFor(r, 'home', 3).suggested, 1);
+  // Two single levels crossed one at a time: the second offers 1.
+  let q = setLevel(start(5, 3), 'home', 6);
+  q = crossing(q, 'home', 3, 0).rec;
+  q = setLevel(q, 'home', 7);
+  const second = crossing(q, 'home', 3, 1);
+  assert.equal(second.row.suggested, 1);
+  assert.equal(second.rec.sides.home.levelCarry, 0);
+});
+
+test('perLevel: the GM typing 0 keeps the levels for later', () => {
+  let r = setLevel(start(5, 3), 'home', 8);
+  const c = crossing(r, 'home', 3, 0);
+  assert.equal(c.rec.sides.home.creditedLevel, 8);
+  assert.equal(c.rec.sides.home.levelCarry, 3);
+  assert.equal(c.rec.sides.away.creditedLevel, 3);
+  // Carry 3 converts to 1 by itself, so a row remains; apply 0 again keeps it all.
+  assert.equal(rowFor(c.rec, 'home', 3).suggested, 1);
+  // From an even gain: 2 levels typed 0 -> carry 2 -> still offered (converts to 1).
+  const e = crossing(setLevel(start(5, 3), 'home', 7), 'home', 3, 0).rec;
+  assert.equal(e.sides.home.levelCarry, 2);
+  // One carry level with a zero typed: no row, then one more level offers it again.
+  const one = crossing(setLevel(start(5, 3), 'home', 6), 'home', 3, 0).rec;
+  assert.equal(rowFor(one, 'home', 3), undefined);
+  assert.equal(rowFor(setLevel(one, 'home', 7), 'home', 3).suggested, 1);
+});
+
+test('perLevel: Daggerheart -> dnd5e, granting fewer than suggested', () => {
+  let r = setLevel(start(6, 3), 'away', 5);   // gain 2 -> 4 dnd5e levels
+  const c = crossing(r, 'away', 6, 1);
+  assert.equal(c.row.suggested, 4);
+  assert.equal(c.rec.sides.away.creditedLevel, 5);
+  assert.equal(c.rec.sides.away.levelCarry, 1);   // ceil(1 / 2) = 1 DH level used of 2
+  // The carried DH level alone is worth 2 dnd5e levels: the next crossing suggests 2 (no new gain, still a row).
+  assert.equal(rowFor(c.rec, 'away', 7).suggested, 2);
+});
+
+test('perLevel: the destination keeps its own uncounted levels in its carry, across alternating crossings', () => {
+  // dnd5e 5/5, Daggerheart 3/3. Both gain natively: dnd5e to 8, Daggerheart to 5.
+  let r = setLevel(setLevel(start(5, 3), 'home', 8), 'away', 5);
+  // 1) home -> away: gain 3, suggested 1, the player takes it (Daggerheart 3 -> 4 + natively 5 = it is already at 5).
+  let c = crossing(r, 'home', 5, 1);
+  assert.equal(c.plan.toCredited, 6);                 // max(3, 5) + 1
+  r = c.rec;
+  assert.deepEqual([r.sides.home.creditedLevel, r.sides.home.levelCarry], [8, 1]);
+  assert.deepEqual([r.sides.away.creditedLevel, r.sides.away.levelCarry], [6, 2]);   // 2 native levels moved to carry
+  // The player takes the granted level: Daggerheart 6. Cross back: gain 0, carry 2 -> 4 dnd5e levels.
+  r = setLevel(r, 'away', 6);
+  c = crossing(r, 'away', 8, 4);
+  assert.equal(c.row.suggested, 4);
+  assert.equal(c.plan.toCredited, 12);                // max(8, 8) + 4
+  r = c.rec;
+  assert.deepEqual([r.sides.away.creditedLevel, r.sides.away.levelCarry], [6, 0]);
+  assert.deepEqual([r.sides.home.creditedLevel, r.sides.home.levelCarry], [12, 1]);
+  // dnd5e takes 4 levels (12) and gains one (13): carry 1 + gain 1 = 1 Daggerheart level.
+  r = setLevel(r, 'home', 13);
+  c = crossing(r, 'home', 6, 1);
+  assert.equal(c.row.suggested, 1);
+  assert.deepEqual([c.rec.sides.home.creditedLevel, c.rec.sides.home.levelCarry], [13, 0]);
+  assert.deepEqual([c.rec.sides.away.creditedLevel, c.rec.sides.away.levelCarry], [7, 0]);
+});
+
+test('perLevel: dismiss counts everything and clears the carry, leaving the destination alone', () => {
+  let r = crossing(setLevel(start(5, 3), 'home', 6), 'home', 3, 0).rec;   // carry 1
+  r = setLevel(r, 'home', 8);
+  const c = crossing(r, 'home', 3, 0, { dismiss: true });
+  assert.equal(c.rec.sides.home.creditedLevel, 8);
+  assert.equal(c.rec.sides.home.levelCarry, 0);
+  assert.equal(c.rec.sides.away.creditedLevel, 3);
+  assert.equal(c.rec.sides.away.levelCarry ?? 0, 0);
+});
+
+test('perLevel cap: suggestions never take the destination past its maximum', () => {
+  // dnd5e credited 19 receiving a Daggerheart gain of 1 (worth 2): offered 1, ends at 20.
+  let r = setLevel(start(19, 5), 'away', 6);
+  const c = crossing(r, 'away', 19, 99);
+  assert.equal(c.row.suggested, 1);
+  assert.equal(c.plan.toCredited, 20);
+  assert.equal(c.rec.sides.home.creditedLevel, 20);
+  assert.equal(c.rec.sides.away.levelCarry, 0);   // the level that could not convert is dropped
+  // Daggerheart at 10: offered 0, the dnd5e levels are counted, not carried.
+  const d = setLevel(start(12, 10), 'home', 14);
+  const dc = crossing(d, 'home', 10, 0);
+  assert.equal(dc.row.suggested, 0);
+  assert.equal(dc.rec.sides.home.creditedLevel, 14);
+  assert.equal(dc.rec.sides.home.levelCarry, 0);
+  assert.equal(dc.rec.sides.away.creditedLevel, 10);
+  assert.equal(rowFor(dc.rec, 'home', 10), undefined);
+  // Maxima are exposed by the pair rules.
+  assert.deepEqual([rules.maxLevel('dnd5e'), rules.maxLevel('daggerheart')], [20, 10]);
+});
+
+test('nextPendingLevel never returns more than the maximum', () => {
+  assert.equal(nextPendingLevel({ current: 9, changed: 9, credited: 14, max: 10 }), 10);
+  assert.equal(nextPendingLevel({ current: 10, changed: 10, credited: 14, max: 10 }), null);
+  assert.equal(nextPendingLevel({ current: 3, changed: 3, credited: 14 }), 14);
+});
+
+test('perLevel: a record without levelCarry behaves as carry 0', () => {
+  const r = setLevel(start(5, 3), 'home', 7);
+  assert.equal(r.sides.home.levelCarry, undefined);
+  assert.equal(rowFor(r, 'home', 3).suggested, 1);
+  assert.equal(rowFor(r, 'home', 3).carry, 0);
+});
+
+test('switching perLevel -> target: the target suggestion is unchanged and applying clears the carry', () => {
+  let r = crossing(setLevel(start(5, 3), 'home', 6), 'home', 3, 0).rec;   // carry 1
+  r = setLevel(r, 'home', 8);
+  r.sides.home.creditedLevel = 5;                                          // as if never counted: target rule baseline
+  const withCarry = rowFor(r, 'home', 3, 'target');
+  const clean = rowFor({ ...r, sides: { ...r.sides, home: { ...r.sides.home, levelCarry: 0 } } }, 'home', 3, 'target');
+  assert.equal(withCarry.suggested, clean.suggested);
+  const next = crossing(r, 'home', 3, withCarry.suggested, { rule: 'target' }).rec;
+  assert.equal(next.sides.home.levelCarry, 0);
+  assert.equal(next.sides.home.creditedLevel, 8);
+});
+
+test('a filed owed id the source no longer has is dropped when a crossing is applied', () => {
+  const r = linked({
+    base: { home: snap('dnd5e', 1), away: snap('daggerheart', 4) },
+    cur: { home: snap('dnd5e', 3, { progression: [spellS('c1')] }), away: snap('daggerheart', 4) },
+    credited: { home: 3, away: 4 }
+  });
+  r.sides.home.owedFiled = ['c1', 'gone'];
+  const after = settle(r, crossHome(r).rows);
+  assert.deepEqual(after.sides.home.owedFiled, ['c1']);
 });
