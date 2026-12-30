@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Linked characters: Unlink now says what happened. If the actor is no longer
   the bound side of its pair it explains that nothing was unlinked, instead of
   reporting success.
+- Linked characters: creating the other character is refused unless the pending
+  record is for this world's game system, and linking is refused for anything
+  but a player character. Each refusal shows a notice and writes nothing.
 
 ## [0.10.2] - 2026-11-29
 

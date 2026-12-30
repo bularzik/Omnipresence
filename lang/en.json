@@ -169,6 +169,8 @@
   "OMNIPRESENCE.cross.create.levelLine": "Level {level} (taken through level-up), {items} items as stand-ins.",
   "OMNIPRESENCE.cross.create.confirm": "Create",
   "OMNIPRESENCE.cross.create.done": "{name} was created and linked.",
+  "OMNIPRESENCE.cross.create.wrongSystem": "This pending character is for a different game system and cannot be created in this world. Nothing was written.",
+  "OMNIPRESENCE.cross.link.notCharacter": "{name} is not a player character, so it cannot be linked. Nothing was written.",
   "OMNIPRESENCE.cross.create.claimed": "That character was already created in another world.",
   "OMNIPRESENCE.cross.link.refused": "{name} cannot be linked: its sync id is already used by another character. Nothing was written.",
   "OMNIPRESENCE.cross.owedChat": "{name} has {count} level-ups to take.",

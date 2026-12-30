@@ -319,6 +319,8 @@ export class CrossEngine {
   static async startLink(actor, { awaySystem, excludedItemIds = [], scores } = {}) {
     if (!game.user.isGM) throw new Error('Only a GM can link characters.');
     if (!this.available()) throw new Error('Cross-system links are not available here.');
+    // Only a player character can be linked (the link screen already filters; this keeps the engine honest).
+    if (actor?.type !== 'character') throw new Error(game.i18n.format('OMNIPRESENCE.cross.link.notCharacter', { name: safeText(actor?.name) }));
     const rules = getPairRules(game.system.id, awaySystem);
     if (!rules) throw new Error(`No rules for ${game.system.id} and ${awaySystem}.`);
 
@@ -423,6 +425,11 @@ export class CrossEngine {
     const fresh = await LinkStore.get(record.pairId);
     if (!fresh || fresh.status !== 'pending') {
       ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.claimed'));
+      return null;
+    }
+    // The away side must be a character for THIS world's system: the links pack is shared by every system.
+    if (fresh.sides?.away?.system !== game.system.id) {
+      ui.notifications.warn(game.i18n.localize('OMNIPRESENCE.cross.create.wrongSystem'));
       return null;
     }
     const applier = getApplier(game.system.id);
