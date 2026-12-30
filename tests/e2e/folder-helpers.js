@@ -42,14 +42,20 @@ export async function cleanup(page) {
     for (const f of game.folders.filter(f => f.name === ROOT_NAME)) {
       if (FolderSync.isRoot(f)) await FolderSync.unmarkFolder(f);
     }
-    for (const j of game.journal.filter(j => j.name.startsWith(ROOT_NAME))) await j.delete({ omnipresenceInternal: true });
+    // By name prefix and by location: another module may add journals inside a
+    // probe folder under its own name (Campaign Companion's "Notes — <campaign>").
+    const inProbeFolder = d => d.folder?.name?.startsWith(ROOT_NAME);
+    for (const j of game.journal.filter(j => j.name.startsWith(ROOT_NAME) || inProbeFolder(j))) await j.delete({ omnipresenceInternal: true });
     // Any depth: "Remove Folder" on a root moves its subfolders to the top level.
     const subs = game.folders.filter(f => f.name.startsWith(ROOT_NAME) && f.name !== ROOT_NAME)
       .sort((a, b) => b.depth - a.depth);
     for (const f of subs) await f.delete({ omnipresenceInternal: true });
     for (const f of game.folders.filter(f => f.name === ROOT_NAME)) await f.delete({ omnipresenceInternal: true });
     const pack = game.packs.get(PACK);
-    for (const d of await pack.getDocuments()) if (d.name.startsWith(ROOT_NAME)) await d.delete({ omnipresenceInternal: true });
+    const packProbeFolders = new Set(pack.folders.filter(f => f.name.startsWith(ROOT_NAME)).map(f => f.id));
+    for (const d of await pack.getDocuments()) {
+      if (d.name.startsWith(ROOT_NAME) || packProbeFolders.has(d._source.folder)) await d.delete({ omnipresenceInternal: true });
+    }
     for (const f of [...pack.folders].reverse()) if (f.name.startsWith(ROOT_NAME)) await f.delete({ omnipresenceInternal: true });
   }, { PACK, ROOT_NAME });
 }

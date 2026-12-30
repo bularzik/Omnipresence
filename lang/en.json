@@ -24,6 +24,7 @@
   "OMNIPRESENCE.dashboard.conflict": "conflict",
   "OMNIPRESENCE.dashboard.never": "Never",
   "OMNIPRESENCE.notifications.syncFailed": "Omnipresence: sync failed for {name}. Check the console for details.",
+  "OMNIPRESENCE.notifications.flagsDeferred": "Omnipresence: some folder settings from other modules could not be applied. Syncing those folders is paused until the next sync restores them. Check the console for details.",
   "OMNIPRESENCE.notifications.pullRefused": "Omnipresence: {name} was not updated from its shared copy, because its sync id is not bound to it in this world. Check the console for details.",
   "OMNIPRESENCE.notifications.enrolled": "{name} added to Omnipresence sync.",
   "OMNIPRESENCE.notifications.enrolledQueued": "{name} marked for sync. Changes will upload when a GM connects.",

@@ -2,7 +2,7 @@ import { SyncEngine } from './sync-engine.js';
 import { JournalSync } from './journal-sync.js';
 import { SyncRegistry } from './sync-registry.js';
 import { FolderSync } from './folder-sync.js';
-import { filterCandidates } from './sync-logic.js';
+import { filterCandidates, isPickerResult } from './sync-logic.js';
 
 /**
  * The shared actor/journal consent picker. Used at first sync (onboarding
@@ -257,16 +257,17 @@ export class DocPicker {
           callback: (event, button) => this._collect(button.form, mode)
         },
         {
-          // Explicit discard: resolves null exactly like closing the window,
-          // so callers change nothing (op-tb6).
+          // Explicit discard. false, not null: DialogV2 turns a null/undefined
+          // callback result into the action name ('cancel'), which callers
+          // used to take for an accepted result (op-abq).
           action: 'cancel',
           label: game.i18n.localize('OMNIPRESENCE.onboarding.cancel'),
-          callback: () => null
+          callback: () => false
         }
       ],
       rejectClose: false
     });
-    return result ?? null;
+    return isPickerResult(result) ? result : null;
   }
 
   static _collect(form, mode) {

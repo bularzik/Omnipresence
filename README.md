@@ -52,6 +52,10 @@ Journals sync the same way characters do. Right-click a journal in the **Journal
 
 Journals from modules that define custom page types — such as **Campaign Record** or **Monk's Enhanced Journal** — sync faithfully: page types, data, and module flags travel verbatim. If a world is missing a module a synced journal depends on, you get a single notification at login listing what's needed (Foundry preserves the data untouched in the meantime). Media paths that point inside a specific world's folder are flagged the same way.
 
+#### Cleaning up duplicate Notes journals
+
+Older versions could leave a synced Campaign Companion campaign with more than one **Notes** journal: the companion created its own the moment the folder appeared, and that extra journal then synced to every world. Omnipresence no longer does this. Existing duplicates are not merged automatically, because those journals hold player-written notes and only you can say which copy to keep. In any one world, move the notes you want into the journal you are keeping, then delete the extra Notes journals. The deletion syncs to your other worlds.
+
 ### Cross-world links
 
 Links between synced documents keep working in every world. When an enrolled journal or actor references another enrolled document — an `@UUID` link in page text or a character bio, or structured references like Campaign Record's NPC-to-actor relation and Monk's Enhanced Journal relationships — Omnipresence rewrites the link to each world's local copy on sync. If a link's target hasn't reached a world yet, the link stays dormant and is healed automatically at a later login once the target arrives.

@@ -11,7 +11,8 @@ import {
   worldLocalMediaPaths,
   capturePinPayload,
   localizePins,
-  shouldImportFor
+  shouldImportFor,
+  runChained
 } from './sync-logic.js';
 
 const DEBOUNCE_MS = 2000;
@@ -71,11 +72,7 @@ export class JournalSync {
   static push(journal) {
     const omnipresenceId = journal.getFlag('omnipresence', 'id');
     if (!omnipresenceId) return this._pushOnce(journal);
-    const prev = this._pushChains.get(omnipresenceId) ?? Promise.resolve();
-    const run = prev.catch(() => {}).then(() => this._pushOnce(journal));
-    this._pushChains.set(omnipresenceId, run);
-    run.finally(() => { if (this._pushChains.get(omnipresenceId) === run) this._pushChains.delete(omnipresenceId); }).catch(() => {});
-    return run;
+    return runChained(this._pushChains, omnipresenceId, () => this._pushOnce(journal));
   }
 
   static async _pushOnce(journal) {

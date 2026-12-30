@@ -9,7 +9,8 @@ import {
   findUnsyncedLookalike,
   mergeForeignFlags,
   resolveMerge,
-  withLocalStats
+  withLocalStats,
+  runChained
 } from './sync-logic.js';
 
 const DEBOUNCE_MS = 2000;
@@ -33,7 +34,21 @@ export class SyncEngine {
     return docs.find(d => d.getFlag('omnipresence', 'id') === omnipresenceId) ?? null;
   }
 
-  static async push(actor) {
+  // omnipresence id → the tail of that actor's push chain.
+  static _pushChains = new Map();
+
+  /**
+   * Push one actor to the pack. Pushes of the same actor run one after
+   * another: two overlapping pushes of an actor with no pack copy yet (the
+   * debounced push and the login push, say) would each create one (op-5cc).
+   */
+  static push(actor) {
+    const omnipresenceId = actor.getFlag('omnipresence', 'id');
+    if (!omnipresenceId) return this._pushOnce(actor);
+    return runChained(this._pushChains, omnipresenceId, () => this._pushOnce(actor));
+  }
+
+  static async _pushOnce(actor) {
     // Only GM-role clients can write to a module compendium.
     if (!game.user.isGM) return;
 
