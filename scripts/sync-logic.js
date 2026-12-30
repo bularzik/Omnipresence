@@ -887,7 +887,7 @@ export function splitFolderFlagsForImport(localizedFlags, omnipresenceScope) {
 export function deferredFoldersInTree(packNodes, localNodes, pendingIds) {
   if (!pendingIds?.size) return [];
   const inTree = new Set([...(packNodes ?? []), ...(localNodes ?? [])].map(n => n.id));
-  return [...pendingIds].filter(id => inTree.has(id)).sort();
+  return [...pendingIds].filter(id => inTree.has(id)).sort((a, b) => a.localeCompare(b));
 }
 
 /**
