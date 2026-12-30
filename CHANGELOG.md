@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Sync bindings no longer pile up for documents that are gone.** Deleting a
+  synced actor, journal or folder now removes its binding (the record that says
+  which document may write a sync id's shared copy), and the active GM's login
+  clears the bindings of documents deleted earlier, in one write. Unenrolling
+  keeps its binding, and ids a linked-character record references are left
+  alone.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

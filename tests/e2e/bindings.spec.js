@@ -99,3 +99,38 @@ test('a forged carrier of a not-yet-pushed id is refused, not bound (first-push 
   }, NAME);
   expect(out).toEqual({ boundToForged: false, copies: [], recorded: true, victimName: `${NAME} Victim` });
 });
+
+// Written by reading, not run (op-5li).
+test('deleting a bound actor removes its binding but keeps the shared copy', async () => {
+  const out = await gmPage.evaluate(async (NAME) => {
+    const { SyncRegistry } = await import('/modules/omnipresence/scripts/sync-registry.js');
+    const { SyncEngine } = await import('/modules/omnipresence/scripts/sync-engine.js');
+    const { Bindings } = await import('/modules/omnipresence/scripts/bindings.js');
+    const pack = game.packs.get(SyncEngine.PACK_ID);
+    const actor = await Actor.create({ name: `${NAME} Gone`, type: 'npc' });
+    const omniId = await SyncRegistry.enroll(actor);
+    await SyncEngine.push(actor);
+    const before = Bindings.get(omniId);
+    await actor.delete();
+    // The delete hook queues the removal; wait for the serialized queue.
+    await Bindings._writes;
+    const after = Bindings.get(omniId);
+    const copies = (await pack.getDocuments()).filter(d => d.getFlag('omnipresence', 'id') === omniId).length;
+    return { bound: !!before, after, copies };
+  }, NAME);
+  expect(out).toEqual({ bound: true, after: null, copies: 1 });
+});
+
+test('a stale binding is swept at GM login and a live one is kept', async () => {
+  const out = await gmPage.evaluate(async (NAME) => {
+    const { Bindings } = await import('/modules/omnipresence/scripts/bindings.js');
+    const live = await Actor.create({ name: `${NAME} Live`, type: 'npc' });
+    await live.update({ 'flags.omnipresence.id': 'omni-probe-live' }, { omnipresenceInternal: true });
+    await Bindings.bind(live);
+    await Bindings._write({ 'omni-probe-stale': { type: 'Actor', id: 'noSuchActor0001' } });
+    const had = !!Bindings.get('omni-probe-stale');
+    await Bindings.init();
+    return { had, stale: Bindings.get('omni-probe-stale'), live: Bindings.isBoundTo(live) };
+  }, NAME);
+  expect(out).toEqual({ had: true, stale: null, live: true });
+});

@@ -163,7 +163,11 @@ Hooks.on('updateActor', (actor, changes, options, userId) => {
 // called unenroll from this hook; it silently rejected because the document
 // was already gone, which is the only reason the contract held — op-74f.)
 // Folder members are the exception and are handled in deleteJournalEntry.
-Hooks.on('deleteActor', (_actor, _options, _userId) => {});
+Hooks.on('deleteActor', (actor, _options, _userId) => {
+  // Only the binding goes (active GM, internal deletes included): the shared copy stays.
+  Bindings.dropBindingOf(actor)
+    .catch(err => console.error('Omnipresence | removing the binding of a deleted actor failed', err));
+});
 
 // Foundry's Duplicate (and a hand import) copies every flag, so the new actor
 // would carry a sync id bound to the original: the active GM clears it.
@@ -299,6 +303,9 @@ Hooks.on('updateJournalEntry', (journal, changes, options, userId) => {
 
 Hooks.on('deleteJournalEntry', (journal, options, userId) => {
   if (journal.pack) return; // deleting a pack copy must not unenroll the world doc
+  // The deleted journal's binding goes with it, for the module's own deletes too.
+  Bindings.dropBindingOf(journal)
+    .catch(err => console.error('Omnipresence | removing the binding of a deleted journal failed', err));
   // Folder members: tombstone + pack delete (or a pending record for a GM).
   if (journal.getFlag('omnipresence', 'viaFolder')) {
     FolderSync.handleMemberDelete(journal, options, userId)
@@ -351,9 +358,12 @@ Hooks.on('updateFolder', (folder, changes, options, userId) =>
     .catch(err => console.error('Omnipresence | updateFolder handling failed', err)));
 Hooks.on('preDeleteFolder', (folder, options, userId) =>
   FolderSync.capturePreDelete(folder, options, userId));
-Hooks.on('deleteFolder', (folder, options, userId) =>
-  FolderSync.handleFolderDelete(folder, options, userId)
-    .catch(err => console.error('Omnipresence | deleteFolder handling failed', err)));
+Hooks.on('deleteFolder', (folder, options, userId) => {
+  Bindings.dropBindingOf(folder)
+    .catch(err => console.error('Omnipresence | removing the binding of a deleted folder failed', err));
+  return FolderSync.handleFolderDelete(folder, options, userId)
+    .catch(err => console.error('Omnipresence | deleteFolder handling failed', err));
+});
 // A journal created inside a synced folder joins the sync (the single-journal
 // path never enrolled on create; this fires only for folder members). First,
 // a Duplicate's inherited sync id is cleared (see createActor), so a copy made

@@ -4,7 +4,7 @@ import { SyncEngine } from './sync-engine.js';
 import { JournalSync } from './journal-sync.js';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, pullAllowed, mergeDuplicateRecord, pushRefusalRecord,
-  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed
+  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingDroppedOnDelete
 } from './security-logic.js';
 
 // The sync flags a detached document loses: without its omni id it is an
@@ -142,6 +142,61 @@ export class Bindings {
     });
     this._writes = run.catch(err => console.error('Omnipresence | binding removal failed', err));
     return run;
+  }
+
+  /**
+   * GM only: drop several bindings in ONE write, through the same serialized
+   * queue. Ids that are not bound are ignored.
+   * @returns {Promise<number>} how many bindings were removed
+   */
+  static unbindMany(omniIds) {
+    if (!game.user.isGM || !omniIds?.length) return Promise.resolve(0);
+    let removed = 0;
+    const run = this._writes.then(async () => {
+      for (const id of omniIds) delete this._pending[id];
+      const all = { ...(game.settings.get('omnipresence', this.SETTING) ?? {}) };
+      for (const id of omniIds) {
+        if (id in all) { delete all[id]; removed += 1; }
+      }
+      if (removed) await game.settings.set('omnipresence', this.SETTING, all);
+      return removed;
+    });
+    this._writes = run.catch(err => console.error('Omnipresence | binding removal failed', err));
+    return run;
+  }
+
+  /**
+   * Active GM, delete hooks (also for the module's own internal deletes): drop
+   * the binding that names exactly this deleted Actor, JournalEntry or Folder.
+   * Found by the binding's own type and id, never by the document's flag,
+   * which its owner could have rewritten. A pair-referenced id keeps its
+   * binding (see staleBindingIds). Unenrolling never comes through here: the
+   * document still exists and still owns its id.
+   */
+  static async dropBindingOf(doc) {
+    if (!doc || doc.pack || !SyncRegistry.isPusher()) return;
+    const ids = Object.entries(this.getAll())
+      .filter(([omniId, binding]) => bindingDroppedOnDelete({
+        binding, docType: doc.documentName, docId: doc.id, keep: this._forbidsAutoBind(omniId)
+      }))
+      .map(([omniId]) => omniId);
+    await this.unbindMany(ids);
+  }
+
+  /**
+   * Active GM, at login: drop every binding whose document no longer exists in
+   * this world, in one write. A pair-referenced id, a binding of a type that
+   * cannot be checked, and a binding whose document exists (even without the
+   * id: _recordStaleBindings settles that) are left alone.
+   */
+  static async sweepDeletedBindings() {
+    if (!SyncRegistry.isPusher()) return 0;
+    const ids = staleBindingIds(
+      this.getAll(), (type, id) => !!this._lookup(type, id), omniId => this._forbidsAutoBind(omniId)
+    );
+    const removed = await this.unbindMany(ids);
+    if (removed) console.info(`Omnipresence | removed ${removed} binding(s) of documents that no longer exist.`);
+    return removed;
   }
 
   /** Bind `doc` as the owner of its omni id here (a GM import, or a new enrollment's first push). */
@@ -300,6 +355,11 @@ export class Bindings {
     }
     await this.sweepInheritedIds();
     await this.adoptAll();
+    try {
+      await this.sweepDeletedBindings();
+    } catch (err) {
+      console.error('Omnipresence | removing stale bindings failed', err);
+    }
   }
 
   /**

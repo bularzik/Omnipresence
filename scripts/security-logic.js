@@ -154,6 +154,46 @@ export function staleBindingRecord({ omniId, boundExists, boundCarriesId, others
   return copyExists ? [...docs, { type: 'SharedCopy', id: omniId }] : docs;
 }
 
+const BINDABLE_TYPES = ['Actor', 'JournalEntry', 'Folder'];
+
+/**
+ * Binding garbage collection (the login sweep): the omni ids whose bound
+ * document no longer exists. `exists(type, id)` must answer false only for a
+ * document that is really gone. A binding of a type this module does not
+ * bind, or one that is malformed, is never listed (what cannot be checked is
+ * never removed), and neither is an id `keep(omniId)` names (a pair-referenced
+ * id) or one whose predicate throws.
+ * @param {Object<string, {type: string, id: string}>|null|undefined} bindings
+ * @param {(type: string, id: string) => boolean} exists
+ * @param {(omniId: string) => boolean} [keep]
+ * @returns {string[]}
+ */
+export function staleBindingIds(bindings, exists, keep = () => false) {
+  const out = [];
+  if (!bindings || typeof exists !== 'function') return out;
+  for (const [omniId, b] of Object.entries(bindings)) {
+    if (!b || !BINDABLE_TYPES.includes(b.type) || !b.id) continue;
+    try {
+      if (keep(omniId)) continue;
+      if (exists(b.type, b.id) === false) out.push(omniId);
+    } catch {
+      // cannot tell: keep it
+    }
+  }
+  return out;
+}
+
+/**
+ * Is the binding of a just-deleted document to be dropped? Only when it names
+ * exactly that document (a binding to another document is untouched) and the
+ * id is not one `keep` protects (a pair-referenced id).
+ * @param {{binding: {type: string, id: string}|null|undefined, docType: string, docId: string, keep?: boolean}} input
+ */
+export function bindingDroppedOnDelete({ binding, docType, docId, keep = false }) {
+  if (!binding || keep || !BINDABLE_TYPES.includes(docType)) return false;
+  return binding.type === docType && binding.id === docId;
+}
+
 /**
  * May a player's queued folder-member delete (made with no GM connected) act
  * on its omni id? Not while the id is bound to a local document that still
