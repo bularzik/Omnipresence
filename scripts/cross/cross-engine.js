@@ -469,8 +469,24 @@ export class CrossEngine {
       }
       // Never discard a character a saved record points at: if the save threw,
       // re-read to see whether the write landed.
-      const latest = saveResolved ? null : await LinkStore.get(fresh.pairId).catch(() => null);
-      if (awayCreationOutcome({ saveResolved, record: latest, omniId: boundId }) === 'discard') {
+      let rereadFailed = false;
+      const latest = saveResolved ? null : await LinkStore.get(fresh.pairId).catch(() => { rereadFailed = true; return null; });
+      const outcome = awayCreationOutcome({
+        saveResolved, saveThrew: !!saveError, rereadFailed, record: latest, omniId: boundId
+      });
+      if (outcome === 'unknown') {
+        // The save threw and the record cannot be read back: the write may have
+        // landed, and deleting a character a saved record points at is the worse
+        // error. Keep the actor and its binding; the next GM login's pending/linked
+        // logic settles it (linked to this actor: fine; still pending: an unlinked
+        // leftover the GM can delete).
+        console.warn('Omnipresence | the link save failed and its state could not be read back; keeping the new character', saveError);
+        throw Object.assign(
+          new Error(game.i18n.format('OMNIPRESENCE.cross.create.unconfirmed', { name: safeText(actor.name) })),
+          { omniUnconfirmed: true }
+        );
+      }
+      if (outcome === 'discard') {
         if (saveError) throw saveError;
         // Claimed elsewhere while we were creating: remove the character this call just made.
         await this._discardAway(actor, boundId);
@@ -478,6 +494,7 @@ export class CrossEngine {
         return null;
       }
     } catch (err) {
+      if (err?.omniUnconfirmed) throw err;   // kept on purpose; the screen shows the message and stays open
       await this._discardAway(actor, boundId);
       console.error('Omnipresence | creating the linked character failed', err);
       // The record was never changed, so it is still pending and the screen can retry.

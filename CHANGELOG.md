@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Creating a linked character no longer deletes it when the link's state is
+  unknown.** If saving the link failed and the record could not be read back
+  either, the new character is kept (the write may have landed) and the GM is
+  told to reopen the pending list, instead of the character being deleted.
 - **Sync bindings no longer pile up for documents that are gone.** Deleting a
   synced actor, journal or folder now removes its binding (the record that says
   which document may write a sync id's shared copy), and the active GM's login

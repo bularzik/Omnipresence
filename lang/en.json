@@ -172,6 +172,7 @@
   "OMNIPRESENCE.cross.create.done": "{name} was created and linked.",
   "OMNIPRESENCE.cross.create.wrongSystem": "This pending character is for a different game system and cannot be created in this world. Nothing was written.",
   "OMNIPRESENCE.cross.link.notCharacter": "{name} is not a player character, so it cannot be linked. Nothing was written.",
+  "OMNIPRESENCE.cross.create.unconfirmed": "{name} was created, but Omnipresence could not confirm whether the link was saved, so the character was kept. Close this window and reopen the pending list: if it shows as linked, nothing more is needed; if it is still pending, delete the new unlinked character and create it again.",
   "OMNIPRESENCE.cross.create.claimed": "That character was already created in another world.",
   "OMNIPRESENCE.cross.link.refused": "{name} cannot be linked: its sync id is already used by another character. Nothing was written.",
   "OMNIPRESENCE.cross.owedChat": "{name} has {count} level-ups to take.",

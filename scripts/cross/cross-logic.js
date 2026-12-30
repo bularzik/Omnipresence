@@ -523,14 +523,17 @@ export function badgeParts({ record, side, currentLevel }) {
 }
 
 /**
- * After createAway's record save: keep the character when the save resolved,
+ * After createAway's record save: 'keep' the character when the save resolved,
  * or when it threw but a re-read shows the record linked to this very
- * character (the write landed). Otherwise it is discarded. Never discard a
- * character a saved record points at.
+ * character (the write landed). 'unknown' when the save threw AND the re-read
+ * itself failed: the write may have landed, and deleting a character a saved
+ * record points at is the worse error, so the character is kept and the GM is
+ * told. Otherwise 'discard'. Never discard a character a saved record points at.
  */
-export function awayCreationOutcome({ saveResolved, record, omniId }) {
+export function awayCreationOutcome({ saveResolved, saveThrew = false, rereadFailed = false, record, omniId }) {
   if (saveResolved) return 'keep';
   if (omniId && record?.status === 'linked' && record.sides?.away?.omniId === omniId) return 'keep';
+  if (omniId && saveThrew && rereadFailed) return 'unknown';
   return 'discard';
 }
 

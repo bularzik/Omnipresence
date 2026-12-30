@@ -699,6 +699,22 @@ test('awayCreationOutcome: only a character whose link was never saved is discar
   assert.equal(awayCreationOutcome({ saveResolved: false, record: linkedTo(null), omniId: null }), 'discard');
 });
 
+test('awayCreationOutcome: a save that threw whose re-read also failed is unknown, never discarded', () => {
+  const linkedTo = id => ({ status: 'linked', sides: { away: { omniId: id } } });
+  const failed = { saveResolved: false, saveThrew: true, rereadFailed: true, record: null, omniId: 'a1' };
+  assert.equal(awayCreationOutcome(failed), 'unknown');
+  // the save did not throw (it saw the record claimed): nothing could have landed, so discard
+  assert.equal(awayCreationOutcome({ ...failed, saveThrew: false }), 'discard');
+  // the re-read worked: the ordinary branches decide
+  assert.equal(awayCreationOutcome({ ...failed, rereadFailed: false }), 'discard');
+  assert.equal(awayCreationOutcome({ ...failed, rereadFailed: false, record: linkedTo('a1') }), 'keep');
+  assert.equal(awayCreationOutcome({ ...failed, rereadFailed: false, record: linkedTo('other') }), 'discard');
+  // a resolved save is kept whatever the re-read did
+  assert.equal(awayCreationOutcome({ ...failed, saveResolved: true, saveThrew: false }), 'keep');
+  // no id was ever assigned: nothing to be unsure about
+  assert.equal(awayCreationOutcome({ ...failed, omniId: null }), 'discard');
+});
+
 // ---------------------------------------------------------------- bind guard
 import { forbidsAutoBind } from '../scripts/cross/cross-logic.js';
 
