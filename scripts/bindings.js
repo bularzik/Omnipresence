@@ -4,7 +4,7 @@ import { SyncEngine } from './sync-engine.js';
 import { JournalSync } from './journal-sync.js';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, pullAllowed, mergeDuplicateRecord, pushRefusalRecord,
-  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingDroppedOnDelete
+  markUpgradeDuplicates, duplicateHints, staleBindingRecord, adoptAllowed, staleBindingIds, bindingIdsDroppedOnDelete
 } from './security-logic.js';
 
 // The sync flags a detached document loses: without its omni id it is an
@@ -188,11 +188,6 @@ export class Bindings {
     return !!engine._timers?.has(doc.id) || (!!omniId && !!engine._pushChains?.has(omniId));
   }
 
-  /** Whether another local Actor, JournalEntry or Folder (not `except`) carries `omniId`. */
-  static _carriedElsewhere(omniId, except = null) {
-    return this._carriers().some(c => c.omniId === omniId && !(except && c.type === except.type && c.id === except.id));
-  }
-
   /**
    * Active GM, delete hooks (also for the module's own internal deletes): drop
    * the binding that names exactly this deleted Actor, JournalEntry or Folder.
@@ -210,12 +205,13 @@ export class Bindings {
     if (!doc || doc.pack || !SyncRegistry.isPusher()) return;
     if (this._pushPending(doc)) return;
     const self = { type: doc.documentName, id: doc.id };
-    const ids = Object.entries(this.getAll())
-      .filter(([omniId, binding]) => bindingDroppedOnDelete({
-        binding, docType: doc.documentName, docId: doc.id,
-        keep: this._forbidsAutoBind(omniId), otherCarrier: this._carriedElsewhere(omniId, self)
-      }))
-      .map(([omniId]) => omniId);
+    // The carrier list is built at most once, and only if a binding names this document.
+    let carriers = null;
+    const ids = bindingIdsDroppedOnDelete({
+      bindings: this.getAll(), docType: doc.documentName, docId: doc.id,
+      keep: omniId => this._forbidsAutoBind(omniId),
+      otherCarrier: omniId => (carriers ??= this._carriers()).some(c => c.omniId === omniId && !(c.type === self.type && c.id === self.id))
+    });
     await this.unbindMany(ids);
   }
 

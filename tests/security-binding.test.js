@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   decidePushBinding, buildBindings, resolveDuplicateBindings, boundOmniToLocal, validateFolderRemoval,
   judgePendingRemoveClaim, pullAllowed, mergeDuplicateRecord, pushRefusalRecord, markUpgradeDuplicates,
-  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete
+  duplicateHints, staleBindingRecord, pendingDeleteAllowed, staleBindingIds, bindingDroppedOnDelete, bindingIdsDroppedOnDelete
 } from '../scripts/security-logic.js';
 
 // --- Login pull rule (cross-world first-push race) --------------------------
@@ -435,4 +435,26 @@ test('bindingDroppedOnDelete: another carrier of the id keeps the binding', () =
   const b = { type: 'Actor', id: 'a1' };
   assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', otherCarrier: false }), true);
   assert.equal(bindingDroppedOnDelete({ binding: b, docType: 'Actor', docId: 'a1', otherCarrier: true }), false);
+});
+
+test('bindingIdsDroppedOnDelete: only bindings that name the deleted document are looked at (predicates are not called for the rest)', () => {
+  const bindings = {};
+  for (let i = 0; i < 300; i++) bindings[`o${i}`] = { type: 'Actor', id: `a${i}` };
+  bindings.mine = { type: 'Actor', id: 'gone' };
+  bindings.sameIdOtherType = { type: 'JournalEntry', id: 'gone' };
+  let keepCalls = 0; let carriedCalls = 0;
+  const out = bindingIdsDroppedOnDelete({
+    bindings, docType: 'Actor', docId: 'gone',
+    keep: () => { keepCalls++; return false; }, otherCarrier: () => { carriedCalls++; return false; }
+  });
+  assert.deepEqual(out, ['mine']);
+  assert.deepEqual([keepCalls, carriedCalls], [1, 1]);
+  // Nothing points at it: no predicate is consulted at all.
+  keepCalls = 0; carriedCalls = 0;
+  assert.deepEqual(bindingIdsDroppedOnDelete({ bindings, docType: 'Actor', docId: 'nope', keep: () => { keepCalls++; return false; }, otherCarrier: () => { carriedCalls++; return false; } }), []);
+  assert.deepEqual([keepCalls, carriedCalls], [0, 0]);
+  // The decision is unchanged: a pair reference or another carrier keeps it; empty input is fine.
+  assert.deepEqual(bindingIdsDroppedOnDelete({ bindings, docType: 'Actor', docId: 'gone', keep: () => true, otherCarrier: () => false }), []);
+  assert.deepEqual(bindingIdsDroppedOnDelete({ bindings, docType: 'Actor', docId: 'gone', keep: () => false, otherCarrier: () => true }), []);
+  assert.deepEqual(bindingIdsDroppedOnDelete({ bindings: undefined, docType: 'Actor', docId: 'x', keep: () => false, otherCarrier: () => false }), []);
 });

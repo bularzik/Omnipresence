@@ -199,6 +199,22 @@ export function bindingDroppedOnDelete({ binding, docType, docId, keep = false, 
 }
 
 /**
+ * The omni ids whose binding is dropped because document (`docType`, `docId`)
+ * was deleted. Bindings are first narrowed to those naming exactly that
+ * document (normally none or one); `keep(omniId)` and `otherCarrier(omniId)`
+ * are only consulted for those, so a caller can make them expensive.
+ * @returns {string[]}
+ */
+export function bindingIdsDroppedOnDelete({ bindings, docType, docId, keep, otherCarrier }) {
+  const mine = Object.entries(bindings ?? {}).filter(([, b]) => b && b.type === docType && b.id === docId);
+  return mine
+    .filter(([omniId, binding]) => bindingDroppedOnDelete({
+      binding, docType, docId, keep: !!keep(omniId), otherCarrier: !!otherCarrier(omniId)
+    }))
+    .map(([omniId]) => omniId);
+}
+
+/**
  * May a player's queued folder-member delete (made with no GM connected) act
  * on its omni id? Not while the id is bound to a local document that still
  * exists: the deleted journal was then an unbound carrier (e.g. a Duplicate
